@@ -1,0 +1,49 @@
+from __future__ import annotations
+
+import asyncio
+from contextlib import asynccontextmanager
+
+from fastapi import FastAPI
+
+from app.database import init_db
+from app.middleware import AuthMiddleware, ErrorHandlerMiddleware, RequestIdMiddleware
+from app.routers.tasks import router as task_router
+from app.routers.files import router as file_router
+from app.routers.runs import router as run_router
+
+
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    # Startup: init db and start background worker
+    await init_db()
+    from app.services.run import run_worker
+    worker_task = asyncio.create_task(run_worker())
+    yield
+    # Shutdown: cancel worker
+    worker_task.cancel()
+    try:
+        await worker_task
+    except asyncio.CancelledError:
+        pass
+
+
+app = FastAPI(
+    title="AuditFlow",
+    version="0.1.0",
+    lifespan=lifespan,
+)
+
+# Middleware order: ErrorHandler outermost, then RequestId, then Auth
+app.add_middleware(ErrorHandlerMiddleware)
+app.add_middleware(RequestIdMiddleware)
+app.add_middleware(AuthMiddleware)
+
+# Routers
+app.include_router(task_router, prefix="/api/v1")
+app.include_router(file_router, prefix="/api/v1")
+app.include_router(run_router, prefix="/api/v1")
+
+
+@app.get("/health")
+async def health():
+    return {"status": "ok"}
