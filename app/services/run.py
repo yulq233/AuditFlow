@@ -6,7 +6,12 @@ import uuid
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 
+from sqlalchemy import select
+
 from app.errors import AppError, ErrorCode
+from app.models.extraction import Extraction
+from app.models.document_instance import DocumentInstance
+from app.models.match import VoucherDocumentMatch
 
 
 @dataclass
@@ -121,6 +126,96 @@ async def run_worker() -> None:
                     run_state.current_step = f"附件分类和识别 ({i+1}/{total})"
                     await process_attachment(db, run_state.task_id, att)
                     run_state.progress = 30 + int(60 * (i + 1) / max(total, 1))
+
+                # 5. Matching
+                if not run_state._cancel_event.is_set():
+                    run_state.current_step = "凭证与单据匹配"
+                    run_state.progress = 70
+                    import json
+                    from app.services.match import match_voucher_to_documents
+
+                    voucher_ext = (await db.execute(
+                        select(Extraction).where(
+                            Extraction.task_id == run_state.task_id,
+                            Extraction.document_type == "记账凭证",
+                        )
+                    )).scalar_one_or_none()
+
+                    doc_exts = []
+                    if voucher_ext:
+                        doc_insts = (await db.execute(
+                            select(DocumentInstance).where(DocumentInstance.task_id == run_state.task_id)
+                        )).scalars().all()
+                        doc_exts = (await db.execute(
+                            select(Extraction).where(
+                                Extraction.task_id == run_state.task_id,
+                                Extraction.document_type != "记账凭证",
+                            )
+                        )).scalars().all()
+                        pairs = list(zip(doc_insts, doc_exts))
+                        await match_voucher_to_documents(db, run_state.task_id, voucher_ext, pairs)
+
+                # 6. Rule validation
+                if not run_state._cancel_event.is_set():
+                    run_state.current_step = "规则校验"
+                    run_state.progress = 80
+                    import json
+                    from app.services.rules import run_all_rules
+
+                    voucher_data = json.loads(voucher_ext.extracted_json or "{}") if voucher_ext else {}
+                    doc_ext_data = [
+                        json.loads(e.extracted_json or "{}")
+                        for e in doc_exts
+                    ]
+                    match_data = [
+                        {
+                            "voucher_entry_index": m.voucher_entry_index,
+                            "match_type": m.match_type,
+                            "allocation_amount": m.allocation_amount,
+                        }
+                        for m in (await db.execute(
+                            select(VoucherDocumentMatch).where(VoucherDocumentMatch.task_id == run_state.task_id)
+                        )).scalars().all()
+                    ]
+                    rule_results = await run_all_rules(db, run_state.task_id, voucher_data, doc_ext_data, match_data)
+
+                # 7. AI risk analysis
+                if not run_state._cancel_event.is_set():
+                    run_state.current_step = "AI风险分析"
+                    run_state.progress = 90
+                    import json
+                    from app.services.risk import analyze_risk
+
+                    rule_dicts = [
+                        {"rule_id": r.rule_id, "rule_name": r.rule_name, "status": r.status, "severity": r.severity, "finding": r.finding}
+                        for r in rule_results
+                    ]
+                    analysis = await analyze_risk(db, run_state.task_id, voucher_data or {}, doc_ext_data, rule_dicts)
+
+                # 8. Review queue
+                if not run_state._cancel_event.is_set():
+                    from app.services.review import generate_review_queue
+
+                    review_items = await generate_review_queue(db, run_state.task_id)
+                    if review_items:
+                        from app.models.task import Task
+                        from sqlalchemy import update
+                        await db.execute(
+                            update(Task).where(Task.id == run_state.task_id).values(status="needs_review")
+                        )
+
+                # 9. Workpaper generation
+                if not run_state._cancel_event.is_set():
+                    run_state.current_step = "底稿生成"
+                    run_state.progress = 95
+                    from app.services.output_md import generate_markdown_workpaper
+                    from app.services.output_xlsx import generate_excel_workpaper
+                    from app.services.webhook import send_webhook
+
+                    md_content = await generate_markdown_workpaper(db, run_state.task_id)
+                    xlsx_path, xlsx_hash = await generate_excel_workpaper(db, run_state.task_id)
+                    await send_webhook(db, run_state.task_id, "analysis_completed", "completed", run_state.run_id)
+                    await db.commit()
 
                 if not run_state._cancel_event.is_set():
                     run_state.status = "completed"
