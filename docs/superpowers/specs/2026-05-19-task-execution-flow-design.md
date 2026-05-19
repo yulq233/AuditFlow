@@ -1,216 +1,216 @@
-# Task Execution Flow Page Design
+# 单任务执行流页面设计
 
-## Goal
+## 目标
 
-Replace the current task detail page with a single-task execution flow page. The page should show where the task is in the business process and only reveal result content after the corresponding stage has started or completed.
+将现有任务详情页替换为“单任务执行流页面”。页面需要展示任务当前处在业务流程的哪一步，并且只在对应阶段已经开始或完成后展示该阶段产生的内容。
 
-This addresses two product issues:
+这次调整解决两个产品问题：
 
-- Failed tasks can be hidden by the current task-list filter, which makes users think no progress happened.
-- The current detail page always shows "matches", "rule checks", and "risk analysis" tabs, which suggests every stage contains those result types even when the task is only created.
+- 当前任务列表默认筛选可能隐藏失败任务，用户容易误以为任务没有后续进度。
+- 当前详情页固定展示“匹配关系”“规则校验”“风险分析”等标签页，即使任务只是刚创建，也会让用户误解为每一步都包含这些结果内容。
 
-## Terminology
+## 术语
 
-Use "task name" in the UI instead of "project name".
+用户界面统一使用“任务名称”，不再使用“项目名称”。
 
-The existing backend field can remain `project_name` for now to avoid a database migration. Frontend labels and user-facing text should say "任务名称". A future multi-task audit project model should introduce a separate project concept instead of overloading this field.
+现有后端字段暂时保留 `project_name`，避免为了术语调整引入数据库迁移。前端标签和用户可见文案都应改为“任务名称”。如果未来需要支持“一个审计项目下有多个抽凭任务”，应单独引入项目实体，而不是继续复用当前字段。
 
-## Scope
+## 范围
 
-In scope:
+本次设计包含：
 
-- Replace the existing Streamlit task detail page with a stage-based execution flow page.
-- Update task-list defaults so failed tasks are visible.
-- Add backend support for querying a task's runs when the frontend does not know the run ID.
-- Show uploaded file counts and per-stage summaries.
-- Hide or mark future stages as not started.
-- Surface run errors in the failed stage.
+- 将现有 Streamlit 任务详情页替换为阶段式执行流页面。
+- 调整任务列表默认筛选，让失败任务默认可见。
+- 新增后端能力：在前端不知道 `run_id` 时，可以查询某个任务的运行记录。
+- 展示上传文件数量和各阶段摘要。
+- 对尚未开始的后续阶段，只显示未开始状态，不展示结果表。
+- 在失败阶段直接展示 run 错误信息。
 
-Out of scope:
+本次设计不包含：
 
-- Database field rename from `project_name` to `task_name`.
-- A separate audit project entity.
-- Reworking the AI pipeline itself.
-- Retrying failed runs automatically.
+- 将数据库字段 `project_name` 重命名为 `task_name`。
+- 新增独立的审计项目实体。
+- 重构 AI 流水线本身。
+- 自动重试失败 run。
 
-## Page Structure
+## 页面结构
 
-The existing "任务详情" page becomes the execution flow page. It remains the page opened from "查看详情" in the task list.
+现有“任务详情”页面改造成执行流页面。用户仍然从任务列表点击“查看详情”进入。
 
-The page has three main areas:
+页面分为三个主要区域：
 
-1. Task summary
-   - Task name
-   - Audited entity
-   - Period
-   - Sample number
-   - Task ID
-   - Task status
-   - Current stage
-   - Latest run progress
-   - Failure summary when applicable
+1. 任务摘要
+   - 任务名称
+   - 被审计单位
+   - 期间
+   - 抽凭编号
+   - 任务 ID
+   - 任务状态
+   - 当前阶段
+   - 最新 run 进度
+   - 失败摘要，如适用
 
-2. Stage progress
-   - Fixed business stages:
-     - Task created
-     - Files uploaded
-     - AI recognition
-     - Matching
-     - Rule checks
-     - Risk analysis
-     - Workpaper generation
+2. 阶段进度
+   - 固定业务阶段：
+     - 任务创建
+     - 文件上传
+     - AI 识别
+     - 匹配关系
+     - 规则校验
+     - 风险分析
+     - 底稿生成
 
-3. Stage content sections
-   - Each stage is a separate section.
-   - Completed stages show summaries and optional details.
-   - The active stage shows current step and progress.
-   - The failed stage shows the error and failure context.
-   - Future stages show "not started" and do not render result tables.
+3. 阶段内容区
+   - 每个阶段是独立区块。
+   - 已完成阶段展示摘要和可选明细。
+   - 当前进行中阶段展示当前步骤和进度。
+   - 失败阶段展示错误原因和失败上下文。
+   - 后续阶段展示“未开始”，不渲染结果表。
 
-## Business Stages
+## 业务阶段
 
-### Task Created
+### 任务创建
 
-Always completed once a task exists.
+只要任务存在，该阶段就是已完成。
 
-Show:
+展示内容：
 
-- Task name
-- Audited entity
-- Period
-- Sample number
-- Created time
-- Task ID
+- 任务名称
+- 被审计单位
+- 期间
+- 抽凭编号
+- 创建时间
+- 任务 ID
 
-### Files Uploaded
+### 文件上传
 
-Show upload state and file counts.
+展示上传状态和文件数量。
 
-Show:
+展示内容：
 
-- Voucher file count
-- Attachment file count
-- File names grouped by role
-- Uploaded state
+- 凭证文件数量
+- 附件文件数量
+- 按角色分组的文件名列表
+- 上传状态
 
-If there are no files, show that files have not been uploaded.
+如果还没有文件，显示“尚未上传文件”。
 
-### AI Recognition
+### AI 识别
 
-This business stage covers the current technical worker steps for voucher recognition and attachment recognition.
+该业务阶段覆盖当前 worker 中的凭证识别和附件识别。
 
-Show while running:
+进行中时展示：
 
-- Latest run progress
-- Current step
-- Number of document instances created so far, if available
+- 最新 run 进度
+- 当前步骤
+- 已创建的单据实例数量，如有
 
-Show when completed:
+完成后展示：
 
-- Document instance count
-- Document type
-- Page range
-- Source file
+- 单据实例数量
+- 单据类型
+- 页码范围
+- 来源文件
 
-### Matching
+### 匹配关系
 
-Only show match content after the task reaches matching or a later stage.
+只有任务执行到匹配阶段或之后，才展示匹配内容。
 
-Show:
+展示内容：
 
-- Match count
-- Match type
-- Match score
-- Allocation amount
+- 匹配记录数量
+- 匹配类型
+- 匹配分数
+- 分配金额
 
-If no records exist after the stage has run, show an explicit empty state.
+如果该阶段已执行但没有记录，展示明确的空状态。
 
-### Rule Checks
+### 规则校验
 
-Only show rule content after the task reaches rule checking or a later stage.
+只有任务执行到规则校验阶段或之后，才展示规则内容。
 
-Show:
+展示内容：
 
-- Rule total
-- Passed count
-- Warning count
-- Failed count
-- Expandable rule details with rule name, severity, and finding
+- 规则总数
+- 通过数量
+- 警告数量
+- 失败数量
+- 可展开的规则明细，包括规则名称、严重性和发现说明
 
-### Risk Analysis
+### 风险分析
 
-Only show risk content after the task reaches risk analysis or a later stage.
+只有任务执行到风险分析阶段或之后，才展示风险内容。
 
-Show:
+展示内容：
 
-- Overall risk level
-- Risk conclusion
-- Risk findings
+- 整体风险等级
+- 风险结论
+- 风险发现
 
-If risk analysis fails, show the failure reason instead of an empty conclusion.
+如果风险分析失败，展示失败原因，而不是展示空结论。
 
-### Workpaper Generation
+### 底稿生成
 
-Only show workpaper download actions after the task has completed or reached a state where workpapers are available.
+只有任务完成或底稿已经可用时，才展示底稿下载入口。
 
-Show:
+展示内容：
 
-- Markdown download entry
-- Excel download entry
+- Markdown 下载入口
+- Excel 下载入口
 
-Before completion, show that workpapers will be generated after analysis finishes.
+完成前显示“等待分析完成后生成底稿”。
 
-## State Model
+## 状态模型
 
-Task status maps to visible stages as follows:
+任务状态与页面阶段的关系：
 
-- `created`: only "Task Created" is completed.
-- `files_uploaded`: "Task Created" and "Files Uploaded" are completed.
-- `running`: latest run progress and `current_step` determine the active stage.
-- `failed`: latest run `current_step` and `error` determine the failed stage; later stages are not started.
-- `needs_review`: analysis stages are completed, and review is required.
-- `completed`: all business stages are completed.
-- `cancelled`: current or latest run is cancelled; later stages are not started.
+- `created`：只完成“任务创建”。
+- `files_uploaded`：完成“任务创建”和“文件上传”。
+- `running`：根据最新 run 的 `progress` 和 `current_step` 判断当前阶段。
+- `failed`：根据最新 run 的 `current_step` 和 `error` 判断失败阶段；后续阶段为未开始。
+- `needs_review`：分析阶段已完成，但需要人工复核。
+- `completed`：所有业务阶段完成。
+- `cancelled`：当前或最新 run 已取消；后续阶段为未开始。
 
-Run `current_step` maps to business stages:
+run 的 `current_step` 到业务阶段的映射：
 
-- "文件预处理", "凭证识别", "附件识别" -> AI Recognition
-- "凭证与单据匹配" -> Matching
-- "规则校验" -> Rule Checks
-- "AI风险分析" -> Risk Analysis
-- "底稿生成" -> Workpaper Generation
-- "完成" -> Workpaper Generation completed
+- `文件预处理`、`凭证识别`、`附件识别` -> AI 识别
+- `凭证与单据匹配` -> 匹配关系
+- `规则校验` -> 规则校验
+- `AI风险分析` -> 风险分析
+- `底稿生成` -> 底稿生成
+- `完成` -> 底稿生成完成
 
-Unknown run steps should be displayed as part of the active run state, but the page should fall back to the nearest stage based on progress.
+如果遇到未知的 run 步骤，页面应展示原始步骤文本，并根据 progress 回退到最接近的业务阶段。
 
-## Data Flow
+## 数据流
 
-The task list continues to use:
+任务列表继续使用：
 
 - `GET /api/v1/tasks`
 
-The detail page loads:
+详情页加载：
 
-- Task summary from `GET /api/v1/tasks/{task_id}` or `GET /api/v1/tasks/{task_id}/result`
-- Files from the task file listing endpoint
-- Latest run state from a new run-list endpoint
-- Document instances from `GET /api/v1/tasks/{task_id}/document-instances` when the AI stage has started
-- Matches from `GET /api/v1/tasks/{task_id}/matches` when matching has started
-- Rule results from `GET /api/v1/tasks/{task_id}/rule-results` when rule checking has started
-- Risk analysis from `GET /api/v1/tasks/{task_id}/risk-analysis` when risk analysis has started
-- Workpaper endpoints only after completion or availability
+- 任务摘要：`GET /api/v1/tasks/{task_id}` 或 `GET /api/v1/tasks/{task_id}/result`
+- 文件列表：任务文件列表接口
+- 最新 run 状态：新增的 run 列表接口
+- 单据实例：`GET /api/v1/tasks/{task_id}/document-instances`，仅在 AI 识别阶段已开始后加载
+- 匹配关系：`GET /api/v1/tasks/{task_id}/matches`，仅在匹配阶段已开始后加载
+- 规则结果：`GET /api/v1/tasks/{task_id}/rule-results`，仅在规则校验阶段已开始后加载
+- 风险分析：`GET /api/v1/tasks/{task_id}/risk-analysis`，仅在风险分析阶段已开始后加载
+- 底稿下载：仅在任务完成或底稿可用后展示
 
-## Backend API Addition
+## 后端 API 增补
 
-Add:
+新增接口：
 
 `GET /api/v1/tasks/{task_id}/runs`
 
-Behavior:
+行为：
 
-- Validates the task exists.
-- Returns run records for the task, newest first.
-- Supports enough fields for progress UI:
+- 校验任务存在。
+- 返回该任务的 run 记录，按时间倒序排列，最新 run 在前。
+- 返回字段应满足进度 UI 展示：
   - `task_id`
   - `run_id`
   - `status`
@@ -220,33 +220,33 @@ Behavior:
   - `finished_at`
   - `error`
 
-This is needed because the detail page may know only `task_id`, not `run_id`.
+该接口用于解决详情页只知道 `task_id`，但不知道 `run_id` 时无法展示最新进度的问题。
 
-## Error Handling
+## 错误处理
 
-- Failed tasks remain visible in the task list by default.
-- The detail page displays failure information at the failed business stage.
-- Later stages show "not started" and do not load result endpoints.
-- External AI errors, including 502 responses, are shown as user-readable stage errors.
-- If a stage-specific endpoint fails to load, that stage shows a localized loading error without breaking the rest of the page.
-- Empty results after a stage has run should use explicit empty states rather than blank tables.
+- 失败任务在任务列表中默认可见。
+- 详情页在失败发生的业务阶段展示失败信息。
+- 后续阶段显示“未开始”，不加载结果接口。
+- 外部 AI 错误，包括 502 响应，应以用户可理解的方式展示在失败阶段。
+- 某个阶段接口加载失败时，只在对应阶段显示“加载失败”，不影响其他阶段展示。
+- 某个阶段已执行但没有结果时，使用明确的空状态，而不是空白表格。
 
-## Testing
+## 测试
 
-Backend tests:
+后端测试：
 
-- `GET /tasks/{task_id}/runs` returns newest runs first.
-- The endpoint returns 404 for a missing task.
-- Uploaded files update task state to `files_uploaded`.
+- `GET /tasks/{task_id}/runs` 按最新优先返回 run 列表。
+- 任务不存在时返回 404。
+- 上传文件后任务状态更新为 `files_uploaded`。
 
-Frontend or pure-function tests:
+前端或纯函数测试：
 
-- Stage derivation from task status and latest run state.
-- Failed run maps to the failed business stage and marks later stages not started.
-- Created task does not load or render matching/rule/risk content as active results.
-- Task-list default filters include failed tasks.
+- 根据 task status 和 latest run state 推导阶段状态。
+- 失败 run 能映射到失败业务阶段，并把后续阶段标记为未开始。
+- `created` 任务不会把匹配、规则、风险内容作为有效结果渲染。
+- 任务列表默认筛选包含失败任务。
 
-Regression tests:
+回归测试：
 
-- Existing task creation, file upload, run creation, and result endpoints continue to pass.
-- Existing completed-task result display remains available through the new stage sections.
+- 现有任务创建、文件上传、run 创建、结果接口继续通过。
+- 已完成任务的结果内容仍能通过新的阶段区块展示。
