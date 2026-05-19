@@ -1,0 +1,118 @@
+import io
+
+import pytest
+
+
+@pytest.mark.asyncio
+async def test_upload_files(client, auth_headers):
+    # Create task first
+    resp = await client.post("/api/v1/tasks", json={
+        "project_name": "test", "sample_no": "S-001",
+    }, headers=auth_headers)
+    task_id = resp.json()["data"]["task_id"]
+
+    # Upload voucher + attachment
+    voucher_content = b"voucher pdf content"
+    attachment_content = b"invoice pdf content"
+
+    resp = await client.post(
+        f"/api/v1/tasks/{task_id}/files",
+        files=[
+            ("voucher", ("voucher.pdf", io.BytesIO(voucher_content), "application/pdf")),
+            ("attachments", ("invoice.pdf", io.BytesIO(attachment_content), "application/pdf")),
+        ],
+        data={"file_metadata": '{"uploader":"auditor_a"}'},
+        headers=auth_headers,
+    )
+
+    assert resp.status_code == 200
+    data = resp.json()["data"]
+    assert data["status"] == "files_uploaded"
+    assert data["voucher_file"]["file_name"] == "voucher.pdf"
+    assert len(data["attachment_files"]) == 1
+    assert data["attachment_files"][0]["file_name"] == "invoice.pdf"
+
+
+@pytest.mark.asyncio
+async def test_upload_missing_voucher(client, auth_headers):
+    resp = await client.post("/api/v1/tasks", json={
+        "project_name": "test",
+    }, headers=auth_headers)
+    task_id = resp.json()["data"]["task_id"]
+
+    resp = await client.post(
+        f"/api/v1/tasks/{task_id}/files",
+        files=[
+            ("attachments", ("invoice.pdf", io.BytesIO(b"content"), "application/pdf")),
+        ],
+        headers=auth_headers,
+    )
+    assert resp.status_code == 400
+    assert resp.json()["error"]["code"] == "VOUCHER_FILE_MISSING"
+
+
+@pytest.mark.asyncio
+async def test_upload_missing_attachments(client, auth_headers):
+    resp = await client.post("/api/v1/tasks", json={
+        "project_name": "test",
+    }, headers=auth_headers)
+    task_id = resp.json()["data"]["task_id"]
+
+    resp = await client.post(
+        f"/api/v1/tasks/{task_id}/files",
+        files=[
+            ("voucher", ("voucher.pdf", io.BytesIO(b"content"), "application/pdf")),
+        ],
+        headers=auth_headers,
+    )
+    assert resp.status_code == 400
+    assert resp.json()["error"]["code"] == "ATTACHMENT_FILE_MISSING"
+
+
+@pytest.mark.asyncio
+async def test_download_file(client, auth_headers):
+    resp = await client.post("/api/v1/tasks", json={
+        "project_name": "test",
+    }, headers=auth_headers)
+    task_id = resp.json()["data"]["task_id"]
+
+    upload_resp = await client.post(
+        f"/api/v1/tasks/{task_id}/files",
+        files=[
+            ("voucher", ("voucher.pdf", io.BytesIO(b"voucher content"), "application/pdf")),
+            ("attachments", ("invoice.pdf", io.BytesIO(b"attachment content"), "application/pdf")),
+        ],
+        headers=auth_headers,
+    )
+    file_id = upload_resp.json()["data"]["voucher_file"]["file_id"]
+
+    download_resp = await client.get(
+        f"/api/v1/tasks/{task_id}/files/{file_id}/download",
+        headers=auth_headers,
+    )
+    assert download_resp.status_code == 200
+    assert download_resp.content == b"voucher content"
+
+
+@pytest.mark.asyncio
+async def test_attachment_too_large(client, auth_headers, monkeypatch):
+    from app import config
+    monkeypatch.setattr(config.settings, "max_attachment_size_mb", 1)
+
+    resp = await client.post("/api/v1/tasks", json={
+        "project_name": "test",
+    }, headers=auth_headers)
+    task_id = resp.json()["data"]["task_id"]
+
+    big_content = b"x" * (2 * 1024 * 1024)  # 2MB
+
+    resp = await client.post(
+        f"/api/v1/tasks/{task_id}/files",
+        files=[
+            ("voucher", ("voucher.pdf", io.BytesIO(b"ok"), "application/pdf")),
+            ("attachments", ("big.pdf", io.BytesIO(big_content), "application/pdf")),
+        ],
+        headers=auth_headers,
+    )
+    assert resp.status_code == 400
+    assert resp.json()["error"]["code"] == "ATTACHMENT_FILE_TOO_LARGE"
