@@ -17,3 +17,14 @@ class RunStatusResponse(BaseModel):
     started_at: str | None = None
     finished_at: str | None = None
     error: str | None = None
+
+
+class RunListItemResponse(BaseModel):
+    task_id: str
+    run_id: str
+    status: str
+    progress: int = 0
+    current_step: str | None = None
+    started_at: str | None = None
+    finished_at: str | None = None
+    error: str | None = None

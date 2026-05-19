@@ -1,233 +1,299 @@
 from __future__ import annotations
 
 import asyncio
+import json
 import logging
-import uuid
-from dataclasses import dataclass, field
 from datetime import datetime, timezone
 
-from sqlalchemy import select
+from sqlalchemy import select, update
+from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.errors import AppError, ErrorCode
-from app.models.extraction import Extraction
 from app.models.document_instance import DocumentInstance
+from app.models.extraction import Extraction
 from app.models.match import VoucherDocumentMatch
+from app.models.run import Run
+from app.models.task import Task
 
-
-@dataclass
-class RunState:
-    run_id: str
-    task_id: str
-    status: str
-    progress: int = 0
-    current_step: str | None = None
-    started_at: str | None = None
-    finished_at: str | None = None
-    error: str | None = None
-    _cancel_event: asyncio.Event = field(default_factory=asyncio.Event)
-
-
-_runs: dict[str, RunState] = {}
-_run_queue: asyncio.Queue[RunState] = asyncio.Queue()
+_run_queue: asyncio.Queue[str] = asyncio.Queue()
 
 
 def _utcnow() -> str:
     return datetime.now(timezone.utc).isoformat()
 
 
-async def create_run(task_id: str, run_mode: str, options: dict | None) -> RunState:
-    run_id = uuid.uuid4().hex[:16]
-    state = RunState(
-        run_id=run_id,
+async def create_run(
+    db: AsyncSession,
+    task_id: str,
+    run_mode: str,
+    options: dict | None,
+) -> Run:
+    active = await db.execute(
+        select(Run).where(
+            Run.task_id == task_id,
+            Run.status.in_(("queued", "preprocessing", "running")),
+        )
+    )
+    if active.scalar_one_or_none() is not None:
+        raise AppError(
+            ErrorCode.RUN_ALREADY_STARTED,
+            "任务已有运行中的 run",
+            409,
+            {"task_id": task_id},
+        )
+
+    run = Run(
         task_id=task_id,
+        run_mode=run_mode,
+        options_json=json.dumps(options, ensure_ascii=False) if options else None,
         status="queued",
         current_step="等待处理",
     )
-    _runs[run_id] = state
-    await _run_queue.put(state)
-    return state
+    db.add(run)
+    await db.flush()
+    await db.commit()
+    await _run_queue.put(run.id)
+    return run
 
 
-async def get_run(run_id: str) -> RunState:
-    state = _runs.get(run_id)
-    if state is None:
+async def get_run(db: AsyncSession, run_id: str) -> Run:
+    result = await db.execute(select(Run).where(Run.id == run_id))
+    run = result.scalar_one_or_none()
+    if run is None:
         raise AppError(ErrorCode.RUN_NOT_FOUND, f"运行 {run_id} 不存在", 404, {"run_id": run_id})
-    return state
+    return run
 
 
-async def cancel_run(run_id: str) -> RunState:
-    state = await get_run(run_id)
-    if state.status in ("completed", "failed", "cancelled"):
+async def get_task_run(db: AsyncSession, task_id: str, run_id: str) -> Run:
+    result = await db.execute(select(Run).where(Run.id == run_id, Run.task_id == task_id))
+    run = result.scalar_one_or_none()
+    if run is None:
+        raise AppError(
+            ErrorCode.RUN_NOT_FOUND,
+            f"运行 {run_id} 不存在",
+            404,
+            {"task_id": task_id, "run_id": run_id},
+        )
+    return run
+
+
+async def list_task_runs(db: AsyncSession, task_id: str) -> list[Run]:
+    result = await db.execute(
+        select(Run).where(Run.task_id == task_id).order_by(Run.created_at.desc())
+    )
+    return list(result.scalars().all())
+
+
+async def cancel_run(db: AsyncSession, task_id: str, run_id: str) -> Run:
+    run = await get_task_run(db, task_id, run_id)
+    if run.status in ("completed", "failed", "cancelled"):
         raise AppError(
             ErrorCode.TASK_STATUS_INVALID,
-            f"运行 {run_id} 当前状态 {state.status}，无法取消",
-            409, {"run_id": run_id, "current_status": state.status},
+            f"运行 {run_id} 当前状态 {run.status}，无法取消",
+            409,
+            {"run_id": run_id, "current_status": run.status},
         )
-    state._cancel_event.set()
-    state.status = "cancelled"
-    state.finished_at = _utcnow()
-    return state
+    run.cancel_requested = 1
+    run.status = "cancelled"
+    run.finished_at = _utcnow()
+    await db.execute(update(Task).where(Task.id == task_id).values(status="cancelled"))
+    await db.flush()
+    return run
 
 
-async def update_run_status(run_id: str, status: str, progress: int = 0, current_step: str | None = None):
-    state = await get_run(run_id)
-    state.status = status
-    state.progress = progress
-    if current_step:
-        state.current_step = current_step
-    if status in ("completed", "failed"):
-        state.finished_at = _utcnow()
-    if status == "preprocessing" and state.started_at is None:
-        state.started_at = _utcnow()
+async def _set_run_status(
+    db: AsyncSession,
+    run: Run,
+    status: str,
+    *,
+    progress: int | None = None,
+    current_step: str | None = None,
+    error: str | None = None,
+) -> None:
+    run.status = status
+    if progress is not None:
+        run.progress = progress
+    if current_step is not None:
+        run.current_step = current_step
+    if error is not None:
+        run.error = error
+    if status == "preprocessing" and run.started_at is None:
+        run.started_at = _utcnow()
+    if status in ("completed", "failed", "cancelled"):
+        run.finished_at = _utcnow()
+    await db.flush()
 
 
-async def is_cancelled(run_id: str) -> bool:
-    state = _runs.get(run_id)
-    return state._cancel_event.is_set() if state else False
+async def _is_cancelled(db: AsyncSession, run: Run) -> bool:
+    await db.refresh(run)
+    return run.cancel_requested == 1 or run.status == "cancelled"
 
 
 async def run_worker() -> None:
     """
-    Background worker consuming the run queue.
-    Each run processes: voucher -> attachment classification -> split -> extract -> validate -> evidence.
+    Background worker consuming persisted run IDs.
     """
     from app.database import async_session
-    from app.services.pipeline import process_voucher, process_attachment
     from app.services.file import get_task_files
+    from app.services.pipeline import process_attachment, process_voucher
 
     while True:
-        run_state = await _run_queue.get()
+        run_id = await _run_queue.get()
         try:
-            run_state.status = "preprocessing"
-            run_state.started_at = _utcnow()
-            run_state.current_step = "文件预处理"
-
             async with async_session() as db:
-                # Get task files
-                files = await get_task_files(db, run_state.task_id)
+                run = await get_run(db, run_id)
+                if await _is_cancelled(db, run):
+                    continue
+
+                await _set_run_status(db, run, "preprocessing", progress=0, current_step="文件预处理")
+                await db.execute(update(Task).where(Task.id == run.task_id).values(status="running"))
+                await db.commit()
+
+                voucher_ext: Extraction | None = None
+                doc_exts: list[Extraction] = []
+                rule_results = []
+
+                files = await get_task_files(db, run.task_id)
                 vouchers = [f for f in files if f.role == "voucher"]
                 attachments = [f for f in files if f.role == "attachment"]
 
-                # Process voucher
-                run_state.current_step = "凭证识别"
-                run_state.progress = 10
+                await _set_run_status(db, run, "running", progress=10, current_step="凭证识别")
+                await db.commit()
                 for v in vouchers:
-                    if run_state._cancel_event.is_set():
+                    if await _is_cancelled(db, run):
                         break
-                    await process_voucher(db, run_state.task_id, v)
+                    await process_voucher(db, run.task_id, v)
 
-                # Process attachments
-                run_state.current_step = "附件识别"
-                run_state.progress = 30
+                await _set_run_status(db, run, "running", progress=30, current_step="附件识别")
+                await db.commit()
                 total = len(attachments)
                 for i, att in enumerate(attachments):
-                    if run_state._cancel_event.is_set():
+                    if await _is_cancelled(db, run):
                         break
-                    run_state.current_step = f"附件分类和识别 ({i+1}/{total})"
-                    await process_attachment(db, run_state.task_id, att)
-                    run_state.progress = 30 + int(60 * (i + 1) / max(total, 1))
+                    await _set_run_status(
+                        db,
+                        run,
+                        "running",
+                        progress=30 + int(60 * i / max(total, 1)),
+                        current_step=f"附件分类和识别 ({i + 1}/{total})",
+                    )
+                    await process_attachment(db, run.task_id, att)
 
-                # 5. Matching
-                if not run_state._cancel_event.is_set():
-                    run_state.current_step = "凭证与单据匹配"
-                    run_state.progress = 70
-                    import json
+                if not await _is_cancelled(db, run):
+                    await _set_run_status(db, run, "running", progress=70, current_step="凭证与单据匹配")
                     from app.services.match import match_voucher_to_documents
 
-                    voucher_ext = (await db.execute(
-                        select(Extraction).where(
-                            Extraction.task_id == run_state.task_id,
-                            Extraction.document_type == "记账凭证",
-                        )
-                    )).scalar_one_or_none()
-
-                    doc_exts = []
-                    if voucher_ext:
-                        doc_insts = (await db.execute(
-                            select(DocumentInstance).where(DocumentInstance.task_id == run_state.task_id)
-                        )).scalars().all()
-                        doc_exts = (await db.execute(
+                    voucher_ext = (
+                        await db.execute(
                             select(Extraction).where(
-                                Extraction.task_id == run_state.task_id,
-                                Extraction.document_type != "记账凭证",
+                                Extraction.task_id == run.task_id,
+                                Extraction.document_type == "记账凭证",
                             )
-                        )).scalars().all()
-                        pairs = list(zip(doc_insts, doc_exts))
-                        await match_voucher_to_documents(db, run_state.task_id, voucher_ext, pairs)
+                        )
+                    ).scalar_one_or_none()
 
-                # 6. Rule validation
-                if not run_state._cancel_event.is_set():
-                    run_state.current_step = "规则校验"
-                    run_state.progress = 80
-                    import json
+                    doc_exts = list(
+                        (
+                            await db.execute(
+                                select(Extraction).where(
+                                    Extraction.task_id == run.task_id,
+                                    Extraction.document_type != "记账凭证",
+                                )
+                            )
+                        ).scalars().all()
+                    )
+                    if voucher_ext:
+                        doc_insts = {
+                            inst.id: inst
+                            for inst in (
+                                await db.execute(
+                                    select(DocumentInstance).where(DocumentInstance.task_id == run.task_id)
+                                )
+                            ).scalars().all()
+                        }
+                        pairs = [
+                            (doc_insts[e.instance_id], e)
+                            for e in doc_exts
+                            if e.instance_id in doc_insts
+                        ]
+                        await match_voucher_to_documents(db, run.task_id, voucher_ext, pairs)
+
+                if not await _is_cancelled(db, run):
+                    await _set_run_status(db, run, "running", progress=80, current_step="规则校验")
                     from app.services.rules import run_all_rules
 
                     voucher_data = json.loads(voucher_ext.extracted_json or "{}") if voucher_ext else {}
-                    doc_ext_data = [
-                        json.loads(e.extracted_json or "{}")
-                        for e in doc_exts
-                    ]
+                    doc_ext_data = []
+                    for e in doc_exts:
+                        data = json.loads(e.extracted_json or "{}")
+                        if isinstance(data, dict):
+                            data.setdefault("extraction_id", e.id)
+                            data.setdefault("instance_id", e.instance_id)
+                            data.setdefault("document_type", e.document_type)
+                        doc_ext_data.append(data)
                     match_data = [
                         {
                             "voucher_entry_index": m.voucher_entry_index,
                             "match_type": m.match_type,
                             "allocation_amount": m.allocation_amount,
                         }
-                        for m in (await db.execute(
-                            select(VoucherDocumentMatch).where(VoucherDocumentMatch.task_id == run_state.task_id)
-                        )).scalars().all()
+                        for m in (
+                            await db.execute(
+                                select(VoucherDocumentMatch).where(VoucherDocumentMatch.task_id == run.task_id)
+                            )
+                        ).scalars().all()
                     ]
-                    rule_results = await run_all_rules(db, run_state.task_id, voucher_data, doc_ext_data, match_data)
+                    rule_results = await run_all_rules(db, run.task_id, voucher_data, doc_ext_data, match_data)
 
-                # 7. AI risk analysis
-                if not run_state._cancel_event.is_set():
-                    run_state.current_step = "AI风险分析"
-                    run_state.progress = 90
-                    import json
+                if not await _is_cancelled(db, run):
+                    await _set_run_status(db, run, "running", progress=90, current_step="AI风险分析")
                     from app.services.risk import analyze_risk
 
                     rule_dicts = [
-                        {"rule_id": r.rule_id, "rule_name": r.rule_name, "status": r.status, "severity": r.severity, "finding": r.finding}
+                        {
+                            "rule_id": r.rule_id,
+                            "rule_name": r.rule_name,
+                            "status": r.status,
+                            "severity": r.severity,
+                            "finding": r.finding,
+                        }
                         for r in rule_results
                     ]
-                    analysis = await analyze_risk(db, run_state.task_id, voucher_data or {}, doc_ext_data, rule_dicts)
+                    await analyze_risk(db, run.task_id, voucher_data or {}, doc_ext_data, rule_dicts)
 
-                # 8. Review queue
-                if not run_state._cancel_event.is_set():
+                if not await _is_cancelled(db, run):
                     from app.services.review import generate_review_queue
 
-                    review_items = await generate_review_queue(db, run_state.task_id)
+                    review_items = await generate_review_queue(db, run.task_id)
                     if review_items:
-                        from app.models.task import Task
-                        from sqlalchemy import update
-                        await db.execute(
-                            update(Task).where(Task.id == run_state.task_id).values(status="needs_review")
-                        )
+                        await db.execute(update(Task).where(Task.id == run.task_id).values(status="needs_review"))
 
-                # 9. Workpaper generation
-                if not run_state._cancel_event.is_set():
-                    run_state.current_step = "底稿生成"
-                    run_state.progress = 95
+                if not await _is_cancelled(db, run):
+                    await _set_run_status(db, run, "running", progress=95, current_step="底稿生成")
                     from app.services.output_md import generate_markdown_workpaper
                     from app.services.output_xlsx import generate_excel_workpaper
                     from app.services.webhook import send_webhook
 
-                    md_content = await generate_markdown_workpaper(db, run_state.task_id)
-                    xlsx_path, xlsx_hash = await generate_excel_workpaper(db, run_state.task_id)
-                    await send_webhook(db, run_state.task_id, "analysis_completed", "completed", run_state.run_id)
-                    await db.commit()
+                    await generate_markdown_workpaper(db, run.task_id)
+                    await generate_excel_workpaper(db, run.task_id)
+                    if run.cancel_requested != 1:
+                        final_status = "needs_review" if review_items else "completed"
+                        await send_webhook(db, run.task_id, "analysis_completed", final_status, run.id)
+                        await db.execute(update(Task).where(Task.id == run.task_id).values(status=final_status))
+                        await _set_run_status(db, run, "completed", progress=100, current_step="完成")
 
-                if not run_state._cancel_event.is_set():
-                    run_state.status = "completed"
-                    run_state.progress = 100
-                    run_state.current_step = "完成"
-                    run_state.finished_at = _utcnow()
+                await db.commit()
 
         except Exception as e:
             logger = logging.getLogger("auditflow.run")
-            logger.exception(f"Run {run_state.run_id} failed")
-            run_state.status = "failed"
-            run_state.error = str(e)
-            run_state.finished_at = _utcnow()
+            logger.exception("Run %s failed", run_id)
+            async with async_session() as db:
+                try:
+                    run = await get_run(db, run_id)
+                    await _set_run_status(db, run, "failed", error=str(e))
+                    await db.execute(update(Task).where(Task.id == run.task_id).values(status="failed"))
+                    await db.commit()
+                except Exception:
+                    logger.exception("Failed to persist run failure for %s", run_id)
         finally:
             _run_queue.task_done()
