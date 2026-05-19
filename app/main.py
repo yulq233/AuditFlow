@@ -10,6 +10,9 @@ from app.middleware import AuthMiddleware, ErrorHandlerMiddleware, RequestIdMidd
 from app.routers.tasks import router as task_router
 from app.routers.files import router as file_router
 from app.routers.runs import router as run_router
+from app.routers.results import router as result_router
+from app.routers.reviews import router as review_router
+from app.routers.workpapers import router as workpaper_router
 
 
 @asynccontextmanager
@@ -47,6 +50,9 @@ app.add_middleware(AuthMiddleware)
 app.include_router(task_router, prefix="/api/v1")
 app.include_router(file_router, prefix="/api/v1")
 app.include_router(run_router, prefix="/api/v1")
+app.include_router(result_router, prefix="/api/v1")
+app.include_router(review_router, prefix="/api/v1")
+app.include_router(workpaper_router, prefix="/api/v1")
 
 
 @app.get("/health")
