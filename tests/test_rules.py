@@ -1,0 +1,20 @@
+import pytest
+from app.services.rules import run_all_rules
+
+
+@pytest.mark.asyncio
+async def test_balance_pass():
+    results = await run_all_rules(None, "task_x", {"total_debit": 100.0, "total_credit": 100.0}, [], [])
+    assert results[0].status == "pass"
+
+
+@pytest.mark.asyncio
+async def test_balance_fail():
+    results = await run_all_rules(None, "task_x", {"total_debit": 100.0, "total_credit": 99.0}, [], [])
+    assert results[0].status == "fail"
+
+
+@pytest.mark.asyncio
+async def test_attachment_count_warn():
+    results = await run_all_rules(None, "task_x", {"total_debit": 100.0, "total_credit": 100.0, "attachments_count": 3}, [], [])
+    assert results[1].status == "warn"
