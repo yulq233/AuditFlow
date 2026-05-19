@@ -6,3 +6,6 @@ __pycache__/
 *.db
 *.egg-info/
 .pytest_cache/
+venv/
+.venv/
+docs/.claude/
