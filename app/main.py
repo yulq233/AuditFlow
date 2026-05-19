@@ -14,8 +14,13 @@ from app.routers.runs import router as run_router
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
-    # Startup: init db and start background worker
+    # Startup: init db, seed registries, start worker
     await init_db()
+    from app.database import async_session
+    from app.services.registry import seed_schemas, seed_prompts
+    async with async_session() as db:
+        await seed_schemas(db)
+        await seed_prompts(db)
     from app.services.run import run_worker
     worker_task = asyncio.create_task(run_worker())
     yield
