@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import logging
 import uuid
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
@@ -83,8 +84,12 @@ async def is_cancelled(run_id: str) -> bool:
 async def run_worker() -> None:
     """
     Background worker consuming the run queue.
-    MVP: simulates pipeline steps. Real AI logic will be wired in Plan B/C.
+    Each run processes: voucher -> attachment classification -> split -> extract -> validate -> evidence.
     """
+    from app.database import async_session
+    from app.services.pipeline import process_voucher, process_attachment
+    from app.services.file import get_task_files
+
     while True:
         run_state = await _run_queue.get()
         try:
@@ -92,30 +97,40 @@ async def run_worker() -> None:
             run_state.started_at = _utcnow()
             run_state.current_step = "文件预处理"
 
-            steps = [
-                ("preprocessing", 10, "文件预处理"),
-                ("extracting", 30, "凭证和附件识别"),
-                ("matching", 50, "凭证与单据匹配"),
-                ("validating", 65, "规则校验"),
-                ("analyzing", 80, "AI风险分析"),
-                ("generating_workpaper", 95, "底稿生成"),
-            ]
+            async with async_session() as db:
+                # Get task files
+                files = await get_task_files(db, run_state.task_id)
+                vouchers = [f for f in files if f.role == "voucher"]
+                attachments = [f for f in files if f.role == "attachment"]
 
-            for status, progress, step_name in steps:
-                if run_state._cancel_event.is_set():
-                    break
-                await asyncio.sleep(0.5)
-                run_state.status = status
-                run_state.progress = progress
-                run_state.current_step = step_name
+                # Process voucher
+                run_state.current_step = "凭证识别"
+                run_state.progress = 10
+                for v in vouchers:
+                    if run_state._cancel_event.is_set():
+                        break
+                    await process_voucher(db, run_state.task_id, v)
 
-            if not run_state._cancel_event.is_set():
-                run_state.status = "completed"
-                run_state.progress = 100
-                run_state.current_step = "完成"
-                run_state.finished_at = _utcnow()
+                # Process attachments
+                run_state.current_step = "附件识别"
+                run_state.progress = 30
+                total = len(attachments)
+                for i, att in enumerate(attachments):
+                    if run_state._cancel_event.is_set():
+                        break
+                    run_state.current_step = f"附件分类和识别 ({i+1}/{total})"
+                    await process_attachment(db, run_state.task_id, att)
+                    run_state.progress = 30 + int(60 * (i + 1) / max(total, 1))
+
+                if not run_state._cancel_event.is_set():
+                    run_state.status = "completed"
+                    run_state.progress = 100
+                    run_state.current_step = "完成"
+                    run_state.finished_at = _utcnow()
 
         except Exception as e:
+            logger = logging.getLogger("auditflow.run")
+            logger.exception(f"Run {run_state.run_id} failed")
             run_state.status = "failed"
             run_state.error = str(e)
             run_state.finished_at = _utcnow()
