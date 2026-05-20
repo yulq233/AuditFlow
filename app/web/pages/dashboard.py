@@ -10,7 +10,7 @@ WEB_DIR = Path(__file__).resolve().parents[1]
 if str(WEB_DIR) not in sys.path:
     sys.path.insert(0, str(WEB_DIR))
 
-from shared import api_headers, api_url, init_session_state
+from shared import api_headers, api_url, beijing_time, init_session_state
 
 STATUS_MAP = {
     "created": ("📝", "已创建"),
@@ -86,12 +86,40 @@ def render() -> None:
             with cols[2]:
                 st.caption(f"编号: {task.get('sample_no', '无')} | 期间: {task.get('period', '无')}")
             with cols[3]:
-                st.caption(task.get("created_at", "")[:16] if task.get("created_at") else "")
+                st.caption(beijing_time(task.get("created_at", "")))
             with cols[4]:
-                if st.button("查看详情", key=f"detail_{task_id}"):
-                    st.session_state.selected_task = task_id
-                    st.switch_page("pages/detail.py")
+                col_a, col_b = st.columns(2)
+                with col_a:
+                    if st.button("详情", key=f"detail_{task_id}"):
+                        st.session_state.selected_task = task_id
+                        st.switch_page("pages/detail.py")
+                with col_b:
+                    if st.button("删除", key=f"delete_{task_id}"):
+                        st.session_state._delete_task_id = task_id
+                        st.rerun()
         st.divider()
+
+    # Delete confirmation dialog
+    if st.session_state.get("_delete_task_id"):
+        tid = st.session_state._delete_task_id
+        st.warning(f"确定要删除任务 {tid} 吗？此操作不可撤销。")
+        confirm_col, cancel_col = st.columns(2)
+        with confirm_col:
+            if st.button("确认删除", key="confirm_delete"):
+                try:
+                    r = httpx.delete(api_url(f"/tasks/{tid}"), headers=api_headers(), timeout=10)
+                    if r.is_success:
+                        st.success("任务已删除")
+                    else:
+                        st.error(f"删除失败: {r.status_code} {r.text}")
+                except Exception as e:
+                    st.error(f"删除请求异常: {e}")
+                del st.session_state._delete_task_id
+                st.rerun()
+        with cancel_col:
+            if st.button("取消", key="cancel_delete"):
+                del st.session_state._delete_task_id
+                st.rerun()
 
 
 if __name__ == "__main__":

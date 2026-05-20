@@ -29,7 +29,7 @@ def init_session_state() -> None:
     if "api_key" not in st.session_state:
         st.session_state.api_key = _configured_api_key()
     if "backend_url" not in st.session_state:
-        st.session_state.backend_url = "http://127.0.0.1:8000"
+        st.session_state.backend_url = "http://127.0.0.1:8001"
 
 
 def api_headers() -> dict[str, str]:
@@ -41,3 +41,18 @@ def api_headers() -> dict[str, str]:
 
 def api_url(path: str) -> str:
     return f"{st.session_state.backend_url}{API_PREFIX}{path}"
+
+
+def beijing_time(utc_str: str | None) -> str:
+    """Convert UTC ISO string to Beijing time YYYY-MM-DD HH:mm:ss."""
+    if not utc_str:
+        return ""
+    try:
+        from datetime import datetime, timedelta
+
+        dt_str = utc_str.replace("Z", "+00:00")
+        dt = datetime.fromisoformat(dt_str)
+        bj = dt + timedelta(hours=8)
+        return bj.strftime("%Y-%m-%d %H:%M:%S")
+    except (ValueError, AttributeError):
+        return utc_str[:16]
