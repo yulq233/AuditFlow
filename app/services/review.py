@@ -6,6 +6,7 @@ import logging
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.errors import AppError, ErrorCode
 from app.models.extraction import Extraction
 from app.models.evidence import FieldEvidence
 from app.models.review import ReviewRecord
@@ -34,7 +35,7 @@ async def generate_review_queue(
             "field_path": ev.field_path,
             "current_value": ev.field_value,
             "confidence": ev.confidence,
-            "reason": f"低置信度字段 (confidence={ev.confidence})",
+            "reason": f"低置信度字段 (置信度={ev.confidence})",
         })
 
     # 2. Low-confidence extractions
@@ -66,6 +67,38 @@ async def generate_review_queue(
             "amount": m.allocation_amount,
         })
 
+    # 4. Voucher instances needing review
+    from app.models.voucher import VoucherInstance, VoucherLine
+
+    vi_q = select(VoucherInstance).where(
+        VoucherInstance.task_id == task_id,
+        VoucherInstance.review_status == "pending",
+    )
+    result = await db.execute(vi_q)
+    for vi in result.scalars():
+        items.append({
+            "target_type": "voucher_instance",
+            "target_id": vi.id,
+            "field_path": "voucher_no",
+            "current_value": vi.voucher_no or "",
+            "reason": "凭证实例待复核",
+        })
+
+    # 5. Voucher lines needing review
+    vl_q = select(VoucherLine).where(
+        VoucherLine.task_id == task_id,
+        VoucherLine.review_status == "pending",
+    )
+    result = await db.execute(vl_q)
+    for vl in result.scalars():
+        items.append({
+            "target_type": "voucher_line",
+            "target_id": vl.id,
+            "field_path": "debit_amount",
+            "current_value": str(vl.debit_amount),
+            "reason": f"凭证分录行待复核 (行号 {vl.line_no})",
+        })
+
     return items
 
 
@@ -82,6 +115,44 @@ async def submit_review(
     review_comment: str | None,
 ) -> ReviewRecord:
     """Submit a human review record."""
+    allowed_targets = {"field", "extraction", "match", "voucher_instance", "voucher_line"}
+    allowed_statuses = {"approved", "rejected", "corrected", "reviewed"}
+    if target_type not in allowed_targets:
+        raise AppError(
+            ErrorCode.VALIDATION_ERROR,
+            "复核目标类型无效",
+            400,
+            {"target_type": target_type},
+        )
+    if review_status not in allowed_statuses:
+        raise AppError(
+            ErrorCode.VALIDATION_ERROR,
+            "复核状态无效",
+            400,
+            {"review_status": review_status},
+        )
+
+    from app.models.voucher import VoucherInstance, VoucherLine
+
+    model_by_target = {
+        "field": FieldEvidence,
+        "extraction": Extraction,
+        "match": VoucherDocumentMatch,
+        "voucher_instance": VoucherInstance,
+        "voucher_line": VoucherLine,
+    }
+    model = model_by_target[target_type]
+    target = (
+        await db.execute(select(model).where(model.id == target_id, model.task_id == task_id))
+    ).scalar_one_or_none()
+    if target is None:
+        raise AppError(
+            ErrorCode.RESOURCE_NOT_FOUND,
+            "复核目标不存在",
+            404,
+            {"task_id": task_id, "target_type": target_type, "target_id": target_id},
+        )
+
     record = ReviewRecord(
         task_id=task_id,
         target_type=target_type,
