@@ -1,0 +1,72 @@
+rule_sets:
+  accounting_voucher:
+    display_name: "记账凭证校验规则"
+    applies_to: ["记账凭证"]
+    rules:
+      - id: balance_check
+        display_name: "Balance Check"
+        description: "借贷平衡校验"
+        severity: high
+        default_enabled: true
+        params:
+          tolerance: 0.01
+
+      - id: duplicate_detection
+        display_name: "Duplicate Detection"
+        description: "重复单据检测"
+        severity: high
+        default_enabled: true
+
+      - id: amount_consistency
+        display_name: "Amount Consistency"
+        description: "凭证金额与附件金额一致性"
+        severity: medium
+        default_enabled: true
+        params:
+          tolerance: 0.01
+
+      - id: attachment_count
+        display_name: "Attachment Count"
+        description: "附件张数校验"
+        severity: medium
+        default_enabled: true
+
+      - id: match_integrity
+        display_name: "Match Integrity"
+        description: "凭证行匹配完整性"
+        severity: low
+        default_enabled: true
+
+      - id: date_reasonableness
+        display_name: "Date Reasonableness"
+        description: "日期合理性校验"
+        severity: medium
+        default_enabled: true
+        params:
+          max_days_diff: 365
+
+      - id: field_completeness
+        display_name: "Field Completeness"
+        description: "关键字段完整性校验"
+        severity: low
+        default_enabled: true
+
+      - id: amount_reasonableness
+        display_name: "Amount Reasonableness"
+        description: "金额合理性校验"
+        severity: medium
+        default_enabled: true
+        params:
+          single_invoice_limit: 1000000
+
+      - id: counterparty_consistency
+        display_name: "Counterparty Consistency"
+        description: "交易对手一致性校验"
+        severity: medium
+        default_enabled: true
+
+      - id: header_completeness
+        display_name: "Header Completeness"
+        description: "凭证头字段完整性(实例级)"
+        severity: medium
+        default_enabled: true
