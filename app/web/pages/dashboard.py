@@ -39,11 +39,20 @@ def render() -> None:
     st.title("任务列表")
 
     col1, col2, col3 = st.columns([2, 1, 1])
+    STATUS_FILTER_OPTIONS = {
+        "全部": None,
+        "处理中": ["running", "files_uploaded", "created"],
+        "待复核": ["needs_review"],
+        "已完成": ["completed"],
+        "失败": ["failed"],
+        "已取消": ["cancelled"],
+    }
+
     with col1:
-        status_filter = st.multiselect(
-            "状态筛选", list(STATUS_MAP.keys()),
-            format_func=lambda x: STATUS_MAP[x][1],
-            default=["created", "files_uploaded", "running", "failed", "cancelled"],
+        filter_label = st.selectbox(
+            "状态筛选",
+            list(STATUS_FILTER_OPTIONS.keys()),
+            index=0,
         )
     with col2:
         page_size = st.selectbox("每页条数", [10, 20, 50], index=1)
@@ -57,8 +66,9 @@ def render() -> None:
     items = data.get("items", [])
     total = data.get("total", 0)
 
-    if status_filter:
-        items = [t for t in items if t.get("status", "") in status_filter]
+    selected_statuses = STATUS_FILTER_OPTIONS.get(filter_label)
+    if selected_statuses:
+        items = [t for t in items if t.get("status", "") in selected_statuses]
 
     st.caption(f"显示 {len(items)} / {total} 个任务")
 
@@ -72,9 +82,9 @@ def render() -> None:
             with cols[0]:
                 st.write(f"{emoji} {label}")
             with cols[1]:
-                st.markdown(f"**{task.get('project_name', '-')}** / {task.get('entity_name', '-')}")
+                st.markdown(f"**{task.get('project_name', '无')}** / {task.get('entity_name', '无')}")
             with cols[2]:
-                st.caption(f"编号: {task.get('sample_no', '-')} | 期间: {task.get('period', '-')}")
+                st.caption(f"编号: {task.get('sample_no', '无')} | 期间: {task.get('period', '无')}")
             with cols[3]:
                 st.caption(task.get("created_at", "")[:16] if task.get("created_at") else "")
             with cols[4]:
