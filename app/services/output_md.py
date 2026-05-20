@@ -5,6 +5,7 @@ import json
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.errors import AppError, ErrorCode
 from app.models.task import Task
 from app.models.extraction import Extraction
 from app.models.match import VoucherDocumentMatch
@@ -53,6 +54,15 @@ WORKPAPER_TEMPLATE = """# 抽凭工作底稿
 """
 
 
+def _loads_json(value: str | None, default):
+    if not value:
+        return default
+    try:
+        return json.loads(value)
+    except json.JSONDecodeError:
+        return default
+
+
 async def generate_markdown_workpaper(
     db: AsyncSession,
     task_id: str,
@@ -60,16 +70,48 @@ async def generate_markdown_workpaper(
     """Generate Markdown workpaper for a task."""
     from datetime import datetime, timezone
 
-    task = (await db.execute(select(Task).where(Task.id == task_id))).scalar_one()
+    task = (await db.execute(select(Task).where(Task.id == task_id))).scalar_one_or_none()
+    if task is None:
+        raise AppError(ErrorCode.TASK_NOT_FOUND, f"任务 {task_id} 不存在", 404, {"task_id": task_id})
 
     # Voucher data
     voucher_ext = (await db.execute(
         select(Extraction).where(Extraction.task_id == task_id, Extraction.document_type == "记账凭证")
     )).scalar_one_or_none()
 
+    # Voucher data - prefer VoucherInstance/VoucherLine tables, fallback to raw extraction
+    from app.models.voucher import VoucherInstance, VoucherLine
+    vi_list = (await db.execute(
+        select(VoucherInstance).where(VoucherInstance.task_id == task_id)
+    )).scalars().all()
+
+    vl_list = (await db.execute(
+        select(VoucherLine).where(VoucherLine.task_id == task_id)
+    )).scalars().all()
+
     voucher_text = ""
-    if voucher_ext:
-        v = json.loads(voucher_ext.extracted_json or "{}")
+    if vi_list:
+        for vi in vi_list:
+            voucher_text += f"### 凭证实例 {vi.voucher_no or vi.id}\n"
+            voucher_text += f"- 来源文件 ID: {vi.source_file_id}\n"
+            voucher_text += f"- 凭证日期: {vi.voucher_date or '无'}\n"
+            voucher_text += f"- 借方合计: {vi.total_debit or 0}\n"
+            voucher_text += f"- 贷方合计: {vi.total_credit or 0}\n"
+            voucher_text += f"- 复核状态: {vi.review_status}\n\n"
+
+            vi_lines = [vl for vl in vl_list if vl.voucher_instance_id == vi.id]
+            if vi_lines:
+                voucher_text += "| 行号 | 摘要 | 科目编码 | 科目名称 | 借方金额 | 贷方金额 | 交易对方 |\n"
+                voucher_text += "| --- | --- | --- | --- | --- | --- | --- |\n"
+                for vl in vi_lines:
+                    voucher_text += (
+                        f"| {vl.line_no} | {vl.summary or ''} | {vl.account_code or ''} | "
+                        f"{vl.account_name or ''} | {vl.debit_amount or 0} | {vl.credit_amount or 0} | "
+                        f"{vl.counterparty or ''} |\n"
+                    )
+                voucher_text += "\n"
+    elif voucher_ext:
+        v = _loads_json(voucher_ext.extracted_json, {})
         voucher_text = f"```json\n{json.dumps(v, ensure_ascii=False, indent=2)}\n```"
 
     # Attachments
@@ -79,10 +121,9 @@ async def generate_markdown_workpaper(
 
     att_lines = []
     for ext in att_exts:
-        data = json.loads(ext.extracted_json or "{}")
-        conf = json.loads(ext.confidence_json or "{}")
+        conf = _loads_json(ext.confidence_json, {})
         att_lines.append(f"- **{ext.document_type}** (ID: {ext.instance_id})")
-        att_lines.append(f"  - 校验状态: {ext.validation_status or 'pending'}")
+        att_lines.append(f"  - 校验状态: {ext.validation_status or '待校验'}")
         att_lines.append(f"  - 置信度: {json.dumps(conf, ensure_ascii=False)}")
         att_lines.append("")
 
@@ -107,15 +148,15 @@ async def generate_markdown_workpaper(
     rules_text = ""
     risk_text = ""
     if analysis:
-        rules = json.loads(analysis.rule_results_json or "[]")
+        rules = _loads_json(analysis.rule_results_json, [])
         rules_text = "\n".join(
-            f"- [{r['status']}] [{r['severity']}] {r['rule_name']}: {r['finding']}"
+            f"- [{r.get('status', '无')}] [{r.get('severity', '无')}] {r.get('rule_name', '无')}: {r.get('finding', '无')}"
             for r in rules
         )
-        risk = json.loads(analysis.ai_risk_json or "{}")
-        risk_text = f"**风险等级:** {risk.get('overall_risk_level', 'N/A')}\n\n"
+        risk = _loads_json(analysis.ai_risk_json, {})
+        risk_text = f"**风险等级:** {risk.get('overall_risk_level', '未知')}\n\n"
         for f in risk.get("risk_findings", []):
-            risk_text += f"- [{f['risk_level']}] {f['risk_type']}: {f['description']}\n"
+            risk_text += f"- [{f.get('risk_level', '无')}] {f.get('risk_type', '无')}: {f.get('description', '无')}\n"
 
     # Reviews
     reviews = (await db.execute(
@@ -129,10 +170,10 @@ async def generate_markdown_workpaper(
     )
 
     return WORKPAPER_TEMPLATE.format(
-        sample_no=task.sample_no or "-",
-        entity_name=task.entity_name or "-",
-        period=task.period or "-",
-        project_name=task.project_name or "-",
+        sample_no=task.sample_no or "无",
+        entity_name=task.entity_name or "无",
+        period=task.period or "无",
+        project_name=task.project_name or "无",
         generated_at=datetime.now(timezone.utc).isoformat(),
         voucher_section=voucher_text or "无",
         attachments_section="\n".join(att_lines) or "无",
