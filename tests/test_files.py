@@ -95,6 +95,67 @@ async def test_download_file(client, auth_headers):
 
 
 @pytest.mark.asyncio
+async def test_download_file_requires_task_ownership(client, auth_headers):
+    resp1 = await client.post("/api/v1/tasks", json={"project_name": "task1"}, headers=auth_headers)
+    task1 = resp1.json()["data"]["task_id"]
+    resp2 = await client.post("/api/v1/tasks", json={"project_name": "task2"}, headers=auth_headers)
+    task2 = resp2.json()["data"]["task_id"]
+
+    upload_resp = await client.post(
+        f"/api/v1/tasks/{task1}/files",
+        files=[
+            ("voucher", ("voucher.pdf", io.BytesIO(b"voucher content"), "application/pdf")),
+            ("attachments", ("invoice.pdf", io.BytesIO(b"attachment content"), "application/pdf")),
+        ],
+        headers=auth_headers,
+    )
+    file_id = upload_resp.json()["data"]["voucher_file"]["file_id"]
+
+    download_resp = await client.get(
+        f"/api/v1/tasks/{task2}/files/{file_id}/download",
+        headers=auth_headers,
+    )
+    assert download_resp.status_code == 404
+
+
+@pytest.mark.asyncio
+async def test_upload_sanitizes_file_name(client, auth_headers):
+    resp = await client.post("/api/v1/tasks", json={"project_name": "test"}, headers=auth_headers)
+    task_id = resp.json()["data"]["task_id"]
+
+    resp = await client.post(
+        f"/api/v1/tasks/{task_id}/files",
+        files=[
+            ("voucher", ("../voucher.pdf", io.BytesIO(b"voucher content"), "application/pdf")),
+            ("attachments", ("..\\invoice.pdf", io.BytesIO(b"attachment content"), "application/pdf")),
+        ],
+        headers=auth_headers,
+    )
+    assert resp.status_code == 200
+    data = resp.json()["data"]
+    assert data["voucher_file"]["file_name"] == "voucher.pdf"
+    assert data["attachment_files"][0]["file_name"] == "invoice.pdf"
+
+
+@pytest.mark.asyncio
+async def test_upload_invalid_metadata_returns_400(client, auth_headers):
+    resp = await client.post("/api/v1/tasks", json={"project_name": "test"}, headers=auth_headers)
+    task_id = resp.json()["data"]["task_id"]
+
+    resp = await client.post(
+        f"/api/v1/tasks/{task_id}/files",
+        files=[
+            ("voucher", ("voucher.pdf", io.BytesIO(b"voucher content"), "application/pdf")),
+            ("attachments", ("invoice.pdf", io.BytesIO(b"attachment content"), "application/pdf")),
+        ],
+        data={"file_metadata": "{bad-json"},
+        headers=auth_headers,
+    )
+    assert resp.status_code == 400
+    assert resp.json()["error"]["code"] == "INVALID_JSON"
+
+
+@pytest.mark.asyncio
 async def test_attachment_too_large(client, auth_headers, monkeypatch):
     from app import config
     monkeypatch.setattr(config.settings, "max_attachment_size_mb", 1)
@@ -116,3 +177,27 @@ async def test_attachment_too_large(client, auth_headers, monkeypatch):
     )
     assert resp.status_code == 400
     assert resp.json()["error"]["code"] == "ATTACHMENT_FILE_TOO_LARGE"
+
+
+@pytest.mark.asyncio
+async def test_list_task_files(client, auth_headers):
+    resp = await client.post("/api/v1/tasks", json={"project_name": "test"}, headers=auth_headers)
+    task_id = resp.json()["data"]["task_id"]
+
+    await client.post(
+        f"/api/v1/tasks/{task_id}/files",
+        files=[
+            ("voucher", ("v.pdf", io.BytesIO(b"v"), "application/pdf")),
+            ("attachments", ("a.pdf", io.BytesIO(b"a"), "application/pdf")),
+        ],
+        headers=auth_headers,
+    )
+
+    list_resp = await client.get(f"/api/v1/tasks/{task_id}/files", headers=auth_headers)
+    assert list_resp.status_code == 200
+    data = list_resp.json()["data"]
+    assert data["total"] == 2
+    assert len(data["items"]) == 2
+    roles = [item["role"] for item in data["items"]]
+    assert "voucher" in roles
+    assert "attachment" in roles
