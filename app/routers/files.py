@@ -44,6 +44,7 @@ async def list_task_files(task_id: str, db: AsyncSession = Depends(get_db)):
 async def upload_files(
     task_id: str,
     voucher: UploadFile | None = File(None),
+    vouchers: list[UploadFile] = File(default=[]),
     attachments: list[UploadFile] = File(default=[]),
     file_metadata: str | None = Form(None),
     db: AsyncSession = Depends(get_db),
@@ -63,20 +64,26 @@ async def upload_files(
         uploader = meta.get("uploader")
 
     try:
-        voucher_info = None
+        voucher_uploads: list[UploadFile] = []
         if voucher is not None:
-            content = await voucher.read()
+            voucher_uploads.append(voucher)
+        voucher_uploads.extend(vouchers)
+
+        if not voucher_uploads:
+            raise AppError(ErrorCode.VOUCHER_FILE_MISSING, "缺少记账凭证文件", 400)
+
+        voucher_infos: list[FileInfo] = []
+        for voucher_file in voucher_uploads:
+            content = await voucher_file.read()
             f = await file_service.save_voucher_file(
-                db, task_id, voucher.filename or "voucher", content,
-                voucher.content_type, uploader,
+                db, task_id, voucher_file.filename or "voucher", content,
+                voucher_file.content_type, uploader,
             )
             saved_paths.append(f.file_path)
-            voucher_info = FileInfo(
+            voucher_infos.append(FileInfo(
                 file_id=f.id, file_name=f.file_name, file_hash=f.file_hash,
                 file_size=len(content), mime_type=f.mime_type,
-            )
-        else:
-            raise AppError(ErrorCode.VOUCHER_FILE_MISSING, "缺少记账凭证文件", 400)
+            ))
 
         attachment_infos: list[FileInfo] = []
         for att in attachments:
@@ -103,7 +110,7 @@ async def upload_files(
     return ApiResponse.ok(FileUploadResponse(
         task_id=task_id,
         status="files_uploaded",
-        voucher_file=voucher_info,
+        voucher_files=voucher_infos,
         attachment_files=attachment_infos,
     ))
 

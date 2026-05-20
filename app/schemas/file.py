@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 
 class FileInfo(BaseModel):
@@ -14,8 +14,8 @@ class FileInfo(BaseModel):
 class FileUploadResponse(BaseModel):
     task_id: str
     status: str
-    voucher_file: FileInfo | None = None
-    attachment_files: list[FileInfo] = []
+    voucher_files: list[FileInfo] = Field(default_factory=list)
+    attachment_files: list[FileInfo] = Field(default_factory=list)
 
 
 class FileDownloadInfo(BaseModel):

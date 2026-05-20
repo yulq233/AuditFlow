@@ -25,11 +25,11 @@ def _create_task(data: dict) -> dict | None:
     return None
 
 
-def _upload_files(task_id: str, voucher, attachments) -> bool:
+def _upload_files(task_id: str, vouchers, attachments) -> bool:
     try:
         all_files: list = []
-        if voucher:
-            all_files.append(("voucher", (voucher.name, voucher.getvalue(), voucher.type or "application/octet-stream")))
+        for v in vouchers:
+            all_files.append(("vouchers", (v.name, v.getvalue(), v.type or "application/octet-stream")))
         for a in attachments:
             all_files.append(("attachments", (a.name, a.getvalue(), a.type or "application/octet-stream")))
 
@@ -259,7 +259,12 @@ def render() -> None:
             sample_no = st.text_input("抽凭编号", placeholder="例如: SP-2025-001")
 
         st.subheader("文件上传")
-        voucher_file = st.file_uploader("记账凭证", type=["pdf", "png", "jpg", "jpeg", "xlsx", "xls", "csv"], key="voucher")
+        voucher_files = st.file_uploader(
+            "凭证文件（可多选）",
+            type=["pdf", "png", "jpg", "jpeg", "webp", "xlsx", "xls", "csv"],
+            accept_multiple_files=True,
+            key="vouchers",
+        )
         attachment_files = st.file_uploader(
             "附件（可多选）", type=["pdf", "png", "jpg", "jpeg", "xlsx", "xls", "csv"],
             accept_multiple_files=True, key="attachments",
@@ -284,9 +289,9 @@ def render() -> None:
             task_id = task_data["task_id"]
             st.session_state.current_execution_task_id = task_id
 
-            if voucher_file or attachment_files:
+            if voucher_files or attachment_files:
                 with st.spinner("上传文件..."):
-                    ok = _upload_files(task_id, voucher_file, attachment_files)
+                    ok = _upload_files(task_id, voucher_files, attachment_files)
                 if not ok:
                     st.warning("文件上传失败，可稍后重新上传")
                     st.stop()

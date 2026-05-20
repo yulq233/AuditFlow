@@ -28,7 +28,8 @@ async def test_upload_files(client, auth_headers):
     assert resp.status_code == 200
     data = resp.json()["data"]
     assert data["status"] == "files_uploaded"
-    assert data["voucher_file"]["file_name"] == "voucher.pdf"
+    assert len(data["voucher_files"]) == 1
+    assert data["voucher_files"][0]["file_name"] == "voucher.pdf"
     assert len(data["attachment_files"]) == 1
     assert data["attachment_files"][0]["file_name"] == "invoice.pdf"
 
@@ -84,7 +85,7 @@ async def test_download_file(client, auth_headers):
         ],
         headers=auth_headers,
     )
-    file_id = upload_resp.json()["data"]["voucher_file"]["file_id"]
+    file_id = upload_resp.json()["data"]["voucher_files"][0]["file_id"]
 
     download_resp = await client.get(
         f"/api/v1/tasks/{task_id}/files/{file_id}/download",
@@ -109,7 +110,7 @@ async def test_download_file_requires_task_ownership(client, auth_headers):
         ],
         headers=auth_headers,
     )
-    file_id = upload_resp.json()["data"]["voucher_file"]["file_id"]
+    file_id = upload_resp.json()["data"]["voucher_files"][0]["file_id"]
 
     download_resp = await client.get(
         f"/api/v1/tasks/{task2}/files/{file_id}/download",
@@ -133,7 +134,8 @@ async def test_upload_sanitizes_file_name(client, auth_headers):
     )
     assert resp.status_code == 200
     data = resp.json()["data"]
-    assert data["voucher_file"]["file_name"] == "voucher.pdf"
+    assert len(data["voucher_files"]) == 1
+    assert data["voucher_files"][0]["file_name"] == "voucher.pdf"
     assert data["attachment_files"][0]["file_name"] == "invoice.pdf"
 
 
@@ -201,3 +203,48 @@ async def test_list_task_files(client, auth_headers):
     roles = [item["role"] for item in data["items"]]
     assert "voucher" in roles
     assert "attachment" in roles
+
+
+@pytest.mark.asyncio
+async def test_upload_multiple_voucher_files(client, auth_headers):
+    resp = await client.post("/api/v1/tasks", json={
+        "project_name": "multi voucher test", "entity_name": "测试公司",
+    }, headers=auth_headers)
+    task_id = resp.json()["data"]["task_id"]
+
+    resp = await client.post(
+        f"/api/v1/tasks/{task_id}/files",
+        files=[
+            ("vouchers", ("voucher-1.png", io.BytesIO(b"v1"), "image/png")),
+            ("vouchers", ("voucher-2.png", io.BytesIO(b"v2"), "image/png")),
+            ("attachments", ("invoice.pdf", io.BytesIO(b"a1"), "application/pdf")),
+        ],
+        headers=auth_headers,
+    )
+    assert resp.status_code == 200
+    data = resp.json()["data"]
+    assert data["status"] == "files_uploaded"
+    assert len(data["voucher_files"]) == 2
+    assert data["voucher_files"][0]["file_name"] == "voucher-1.png"
+    assert data["voucher_files"][1]["file_name"] == "voucher-2.png"
+    assert len(data["attachment_files"]) == 1
+
+
+@pytest.mark.asyncio
+async def test_upload_legacy_single_voucher_field_still_works(client, auth_headers):
+    resp = await client.post("/api/v1/tasks", json={
+        "project_name": "legacy voucher test",
+    }, headers=auth_headers)
+    task_id = resp.json()["data"]["task_id"]
+
+    resp = await client.post(
+        f"/api/v1/tasks/{task_id}/files",
+        files=[
+            ("voucher", ("voucher.csv", io.BytesIO(b"no,date,amount"), "text/csv")),
+            ("attachments", ("invoice.pdf", io.BytesIO(b"a1"), "application/pdf")),
+        ],
+        headers=auth_headers,
+    )
+    assert resp.status_code == 200
+    data = resp.json()["data"]
+    assert len(data["voucher_files"]) == 1
