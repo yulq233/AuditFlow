@@ -116,9 +116,9 @@ def _get_stats(task_id: str) -> dict:
         r = httpx.get(api_url(f"/tasks/{task_id}/rule-results"), headers=api_headers(), timeout=10)
         if r.is_success:
             items = (r.json().get("data") or {}).get("items") or []
-            stats["rule_pass"] = sum(1 for r in items if r.get("status") == "pass")
-            stats["rule_warn"] = sum(1 for r in items if r.get("status") == "warn")
-            stats["rule_fail"] = sum(1 for r in items if r.get("status") == "fail")
+            stats["rule_pass"] = sum(1 for item in items if item.get("status") == "pass")
+            stats["rule_warn"] = sum(1 for item in items if item.get("status") == "warn")
+            stats["rule_fail"] = sum(1 for item in items if item.get("status") == "fail")
     except Exception:
         pass
     try:
