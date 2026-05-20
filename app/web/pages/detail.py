@@ -20,8 +20,9 @@ def _fetch(task_id: str, endpoint: str) -> dict | list | None:
         r = httpx.get(api_url(f"/tasks/{task_id}{endpoint}"), headers=api_headers(), timeout=10)
         if r.is_success:
             return r.json().get("data")
-    except Exception:
-        pass
+    except Exception as e:
+        import logging
+        logging.getLogger("auditflow.web").warning("Failed to fetch %s for task %s: %s", endpoint, task_id, e)
     return None
 
 

@@ -78,6 +78,18 @@ def test_cancelled_marks_current_as_not_started():
         assert s.status == StageStatus.NOT_STARTED
 
 
+def test_cancelled_preserves_completed_stages():
+    run = {"status": "cancelled", "progress": 80, "current_step": "规则校验", "error": None}
+    stages = derive_stages(task_status="cancelled", latest_run=run)
+    assert stages[0].status == StageStatus.COMPLETED   # creation
+    assert stages[1].status == StageStatus.COMPLETED   # upload
+    assert stages[2].status == StageStatus.COMPLETED   # recognition
+    assert stages[3].status == StageStatus.COMPLETED   # matching
+    assert stages[4].status == StageStatus.NOT_STARTED # rules (cancelled during)
+    assert stages[5].status == StageStatus.NOT_STARTED # risk
+    assert stages[6].status == StageStatus.NOT_STARTED # workpaper
+
+
 def test_unknown_step_falls_back_gracefully():
     run = {"status": "running", "progress": 50, "current_step": "未知步骤", "error": None}
     stages = derive_stages(task_status="running", latest_run=run)

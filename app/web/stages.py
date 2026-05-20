@@ -52,8 +52,6 @@ def _step_to_stage_key(current_step: str | None) -> str | None:
 
 
 def _infer_stage_from_progress(progress: int) -> str:
-    if progress <= 0:
-        return "recognition"
     if progress <= 60:
         return "recognition"
     if progress <= 75:
@@ -104,7 +102,10 @@ def derive_stages(
     active_idx = _STAGE_INDEX.get(stage_key, 2)
 
     if task_status == "cancelled":
-        for i in range(2, len(stages)):
+        for i in range(2, active_idx):
+            stages[i].status = StageStatus.COMPLETED
+        stages[active_idx].status = StageStatus.NOT_STARTED
+        for i in range(active_idx + 1, len(stages)):
             stages[i].status = StageStatus.NOT_STARTED
         return stages
 
