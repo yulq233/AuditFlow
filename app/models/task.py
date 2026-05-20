@@ -30,3 +30,4 @@ class Task(Base):
     metadata_json: Mapped[str | None] = mapped_column(Text)
     created_at: Mapped[str] = mapped_column(String(50), default=_utcnow)
     updated_at: Mapped[str] = mapped_column(String(50), default=_utcnow, onupdate=_utcnow)
+    deleted_at: Mapped[str | None] = mapped_column(String(50), nullable=True, default=None)

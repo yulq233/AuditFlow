@@ -58,3 +58,9 @@ async def list_tasks(
         ],
         page=page, page_size=page_size, total=total,
     ))
+
+
+@router.delete("/{task_id}")
+async def delete_task(task_id: str, db: AsyncSession = Depends(get_db)):
+    task = await task_service.delete_task(db, task_id)
+    return ApiResponse.ok({"task_id": task.id, "deleted_at": task.deleted_at})
