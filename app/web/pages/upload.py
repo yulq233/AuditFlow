@@ -10,6 +10,7 @@ WEB_DIR = Path(__file__).resolve().parents[1]
 if str(WEB_DIR) not in sys.path:
     sys.path.insert(0, str(WEB_DIR))
 
+from execution_messages import build_execution_messages
 from shared import api_headers, api_url, init_session_state
 
 
@@ -62,6 +63,187 @@ def _start_run(task_id: str) -> dict | None:
     return None
 
 
+def _get_task(task_id: str) -> dict:
+    try:
+        r = httpx.get(api_url(f"/tasks/{task_id}"), headers=api_headers(), timeout=10)
+        if r.is_success:
+            return r.json().get("data") or {}
+    except Exception:
+        pass
+    return {}
+
+
+def _get_files_summary(task_id: str) -> dict:
+    try:
+        r = httpx.get(api_url(f"/tasks/{task_id}/files"), headers=api_headers(), timeout=10)
+        if not r.is_success:
+            return {"voucher_count": 0, "attachment_count": 0}
+        items = (r.json().get("data") or {}).get("items") or []
+        return {
+            "voucher_count": sum(1 for f in items if f.get("role") == "voucher"),
+            "attachment_count": sum(1 for f in items if f.get("role") == "attachment"),
+        }
+    except Exception:
+        return {"voucher_count": 0, "attachment_count": 0}
+
+
+def _get_latest_run(task_id: str) -> dict | None:
+    try:
+        r = httpx.get(api_url(f"/tasks/{task_id}/runs"), headers=api_headers(), timeout=10)
+        if not r.is_success:
+            return None
+        items = (r.json().get("data") or {}).get("items") or []
+        return items[0] if items else None
+    except Exception:
+        return None
+
+
+def _get_stats(task_id: str) -> dict:
+    stats: dict = {}
+    try:
+        r = httpx.get(api_url(f"/tasks/{task_id}/document-instances"), headers=api_headers(), timeout=10)
+        if r.is_success:
+            stats["document_instances"] = len((r.json().get("data") or {}).get("items") or [])
+    except Exception:
+        pass
+    try:
+        r = httpx.get(api_url(f"/tasks/{task_id}/matches"), headers=api_headers(), timeout=10)
+        if r.is_success:
+            stats["match_count"] = len((r.json().get("data") or {}).get("items") or [])
+    except Exception:
+        pass
+    try:
+        r = httpx.get(api_url(f"/tasks/{task_id}/rule-results"), headers=api_headers(), timeout=10)
+        if r.is_success:
+            items = (r.json().get("data") or {}).get("items") or []
+            stats["rule_pass"] = sum(1 for r in items if r.get("status") == "pass")
+            stats["rule_warn"] = sum(1 for r in items if r.get("status") == "warn")
+            stats["rule_fail"] = sum(1 for r in items if r.get("status") == "fail")
+    except Exception:
+        pass
+    try:
+        r = httpx.get(api_url(f"/tasks/{task_id}/risk-analysis"), headers=api_headers(), timeout=10)
+        if r.is_success:
+            stats["risk_level"] = (r.json().get("data") or {}).get("overall_risk_level")
+    except Exception:
+        pass
+    try:
+        r = httpx.get(api_url(f"/tasks/{task_id}/review-items"), headers=api_headers(), timeout=10)
+        if r.is_success:
+            stats["review_required"] = len((r.json().get("data") or {}).get("items") or [])
+    except Exception:
+        pass
+    return stats
+
+
+def _get_outputs(task_id: str) -> dict:
+    outputs: dict = {}
+    try:
+        r = httpx.get(api_url(f"/tasks/{task_id}/workpapers/markdown"), headers=api_headers(), timeout=5)
+        outputs["md_ready"] = r.is_success
+    except Exception:
+        outputs["md_ready"] = False
+    try:
+        r = httpx.get(api_url(f"/tasks/{task_id}/workpapers/excel"), headers={"Authorization": api_headers()["Authorization"]}, timeout=5)
+        outputs["excel_ready"] = r.is_success
+    except Exception:
+        outputs["excel_ready"] = False
+    return outputs
+
+
+MSG_ICONS = {
+    "user_request": "👤",
+    "system_status": "🔄",
+    "stage_result": "✅",
+    "warning": "⚠️",
+    "error": "❌",
+    "review_required": "🔍",
+    "download_ready": "📥",
+}
+
+
+def _render_execution_stream(task_id: str) -> None:
+    task = _get_task(task_id)
+    files = _get_files_summary(task_id)
+    latest_run = _get_latest_run(task_id)
+    stats = _get_stats(task_id)
+    outputs = _get_outputs(task_id)
+
+    messages = build_execution_messages(
+        task=task, files=files, latest_run=latest_run, stats=stats, outputs=outputs,
+    )
+
+    for msg in messages:
+        icon = MSG_ICONS.get(msg["type"], "💬")
+        if msg["type"] == "error":
+            st.error(f"{icon} {msg['content']}")
+        elif msg["type"] == "warning":
+            st.warning(f"{icon} {msg['content']}")
+        elif msg["type"] == "review_required":
+            st.warning(f"{icon} {msg['content']}")
+        elif msg["type"] == "download_ready":
+            st.success(f"{icon} {msg['content']}")
+        else:
+            role = "user" if msg["type"] == "user_request" else "assistant"
+            with st.chat_message(role):
+                st.write(msg["content"])
+
+    task_status = task.get("status", "")
+
+    if task_status in ("completed", "needs_review"):
+        col1, col2, col3 = st.columns(3)
+        with col1:
+            try:
+                r = httpx.get(api_url(f"/tasks/{task_id}/workpapers/markdown"), headers=api_headers(), timeout=30)
+                if r.is_success:
+                    st.download_button(
+                        "下载 Markdown 底稿",
+                        data=r.text,
+                        file_name=f"工作底稿_{task_id}.md",
+                        mime="text/markdown",
+                        key=f"exec_dl_md_{task_id}",
+                    )
+            except Exception:
+                st.caption("Markdown 底稿暂不可用")
+        with col2:
+            try:
+                r = httpx.get(api_url(f"/tasks/{task_id}/workpapers/excel"), headers={"Authorization": api_headers()["Authorization"]}, timeout=30)
+                if r.is_success:
+                    st.download_button(
+                        "下载 Excel 底稿",
+                        data=r.content,
+                        file_name=f"工作底稿_{task_id}.xlsx",
+                        mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                        key=f"exec_dl_xlsx_{task_id}",
+                    )
+            except Exception:
+                st.caption("Excel 底稿暂不可用")
+        with col3:
+            if st.button("查看详情", key=f"exec_detail_{task_id}"):
+                st.session_state.selected_task = task_id
+                st.switch_page("pages/detail.py")
+
+    if task_status == "needs_review":
+        if st.button("进入人工复核", key=f"exec_review_{task_id}"):
+            st.switch_page("pages/review.py")
+
+    if latest_run and latest_run.get("status") == "failed":
+        col1, col2 = st.columns(2)
+        with col1:
+            if st.button("重试处理", type="primary", key=f"exec_retry_{task_id}"):
+                _start_run(task_id)
+                st.rerun()
+        with col2:
+            if st.button("查看详情", key=f"exec_fail_detail_{task_id}"):
+                st.session_state.selected_task = task_id
+                st.switch_page("pages/detail.py")
+
+    if latest_run and latest_run.get("status") in ("queued", "running", "preprocessing"):
+        if st.button("刷新进度", key=f"exec_refresh_{task_id}"):
+            st.rerun()
+        st.caption("💡 点击「刷新进度」更新执行状态")
+
+
 def render() -> None:
     init_session_state()
     st.title("新建抽凭任务")
@@ -100,7 +282,7 @@ def render() -> None:
                 st.stop()
 
             task_id = task_data["task_id"]
-            st.success(f"任务已创建: {task_id}")
+            st.session_state.current_execution_task_id = task_id
 
             if voucher_file or attachment_files:
                 with st.spinner("上传文件..."):
@@ -108,15 +290,15 @@ def render() -> None:
                 if not ok:
                     st.warning("文件上传失败，可稍后重新上传")
                     st.stop()
-                st.success("文件上传完成")
 
-            with st.spinner("启动 AI 识别处理..."):
-                run_data = _start_run(task_id)
-            if run_data:
-                st.success(f"处理已启动 (Run: {run_data['run_id']})")
-                st.info("前往「任务列表」页面查看进度")
-            else:
-                st.warning("处理启动失败，请前往任务列表手动启动")
+            with st.spinner("启动处理..."):
+                _start_run(task_id)
+
+    exec_task_id = st.session_state.get("current_execution_task_id")
+    if exec_task_id:
+        st.divider()
+        st.subheader("任务执行输出流")
+        _render_execution_stream(exec_task_id)
 
 
 if __name__ == "__main__":
