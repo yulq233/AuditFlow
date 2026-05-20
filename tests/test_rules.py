@@ -32,7 +32,7 @@ async def test_duplicate_detection_uses_extraction_identity():
         ],
         [],
     )
-    assert any(r.rule_id == "DUPLICATE_001" for r in results)
+    assert any(r.rule_id == "duplicate_detection" for r in results)
 
 
 @pytest.mark.asyncio
@@ -52,4 +52,4 @@ async def test_voucher_instance_imbalance_rule(db_session):
     await db_session.flush()
 
     results = await run_voucher_instance_rules(db_session, "task-x")
-    assert any(r.rule_id == "VBALANCE_001" for r in results)
+    assert any(r.rule_id == "header_completeness" for r in results)

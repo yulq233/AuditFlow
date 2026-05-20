@@ -252,8 +252,8 @@ async def run_worker() -> None:
                             )
                         ).scalars().all()
                     ]
-                    rule_results = await run_all_rules(db, run.task_id, voucher_data, doc_ext_data, match_data)
-                    rule_results.extend(await run_voucher_instance_rules(db, run.task_id))
+                    rule_results = await run_all_rules(db, run.task_id, voucher_data, doc_ext_data, match_data, selected_rules=None)
+                    rule_results.extend(await run_voucher_instance_rules(db, run.task_id, selected_rules=None))
 
                 if not await _is_cancelled(db, run):
                     await _set_run_status(db, run, "running", progress=90, current_step="AI风险分析")
