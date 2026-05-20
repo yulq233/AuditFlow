@@ -407,6 +407,29 @@ def render() -> None:
                 key="attachments",
             )
 
+            st.subheader("选择校验规则")
+            rule_options = {
+                "balance_check": "Balance Check - 借贷平衡校验",
+                "duplicate_detection": "Duplicate Detection - 重复单据检测",
+                "amount_consistency": "Amount Consistency - 凭证金额与附件金额一致性",
+                "attachment_count": "Attachment Count - 附件张数校验",
+                "match_integrity": "Match Integrity - 凭证行匹配完整性",
+                "date_reasonableness": "Date Reasonableness - 日期合理性校验",
+                "field_completeness": "Field Completeness - 关键字段完整性校验",
+                "amount_reasonableness": "Amount Reasonableness - 金额合理性校验",
+                "counterparty_consistency": "Counterparty Consistency - 交易对手一致性校验",
+                "header_completeness": "Header Completeness - 凭证头字段完整性",
+            }
+            all_rules = list(rule_options.keys())
+            all_selected = st.checkbox("启用全部规则（记账凭证校验规则）", value=True)
+            selected_rules = []
+            if not all_selected:
+                for rid, label in rule_options.items():
+                    if st.checkbox(label, value=True, key=f"rule_sel_{rid}"):
+                        selected_rules.append(rid)
+            else:
+                selected_rules = all_rules
+
             submitted = st.form_submit_button("创建并处理", type="primary")
 
         if submitted:
@@ -419,6 +442,7 @@ def render() -> None:
                         "entity_name": entity_name,
                         "period": period,
                         "sample_no": sample_no,
+                        "metadata": {"selected_rules": selected_rules},
                     })
                 if not task_data:
                     st.stop()

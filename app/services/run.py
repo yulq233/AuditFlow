@@ -215,6 +215,13 @@ async def run_worker() -> None:
 
                 if not await _is_cancelled(db, run):
                     await _set_run_status(db, run, "running", progress=80, current_step="规则校验")
+
+                    # Read selected_rules from task metadata (backward compatible)
+                    task_result = await db.execute(select(Task).where(Task.id == run.task_id))
+                    task = task_result.scalar_one()
+                    metadata = json.loads(task.metadata_json or "{}")
+                    selected_rules = metadata.get("selected_rules")
+
                     from app.services.rules import run_all_rules
                     from app.services.rules import run_voucher_instance_rules
                     from app.models.voucher import VoucherInstance
@@ -252,8 +259,8 @@ async def run_worker() -> None:
                             )
                         ).scalars().all()
                     ]
-                    rule_results = await run_all_rules(db, run.task_id, voucher_data, doc_ext_data, match_data, selected_rules=None)
-                    rule_results.extend(await run_voucher_instance_rules(db, run.task_id, selected_rules=None))
+                    rule_results = await run_all_rules(db, run.task_id, voucher_data, doc_ext_data, match_data, selected_rules=selected_rules)
+                    rule_results.extend(await run_voucher_instance_rules(db, run.task_id, selected_rules=selected_rules))
 
                 if not await _is_cancelled(db, run):
                     await _set_run_status(db, run, "running", progress=90, current_step="AI风险分析")
