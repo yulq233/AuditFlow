@@ -13,6 +13,7 @@ from app.routers.runs import router as run_router
 from app.routers.results import router as result_router
 from app.routers.reviews import router as review_router
 from app.routers.workpapers import router as workpaper_router
+from app.routers.vouchers import router as voucher_router
 
 
 @asynccontextmanager
@@ -41,10 +42,10 @@ app = FastAPI(
     lifespan=lifespan,
 )
 
-# Middleware order: ErrorHandler outermost, then RequestId, then Auth
-app.add_middleware(ErrorHandlerMiddleware)
-app.add_middleware(RequestIdMiddleware)
+# Middleware execution is last-added first.
 app.add_middleware(AuthMiddleware)
+app.add_middleware(RequestIdMiddleware)
+app.add_middleware(ErrorHandlerMiddleware)
 
 # Routers
 app.include_router(task_router, prefix="/api/v1")
@@ -53,6 +54,7 @@ app.include_router(run_router, prefix="/api/v1")
 app.include_router(result_router, prefix="/api/v1")
 app.include_router(review_router, prefix="/api/v1")
 app.include_router(workpaper_router, prefix="/api/v1")
+app.include_router(voucher_router, prefix="/api/v1")
 
 
 @app.get("/health")

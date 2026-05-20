@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import pytest
+
 from app.models.voucher import VoucherInstance, VoucherLine
 
 
@@ -46,3 +48,46 @@ def test_voucher_line_fields():
     assert line.debit_amount == 100.0
     assert line.credit_amount == 0.0
     assert line.line_no == 1
+
+
+@pytest.mark.asyncio
+async def test_list_task_vouchers_api(client, auth_headers, db_session):
+    from app.models.voucher import VoucherInstance, VoucherLine
+
+    resp = await client.post(
+        "/api/v1/tasks",
+        json={"project_name": "voucher api test", "entity_name": "测试公司"},
+        headers=auth_headers,
+    )
+    task_id = resp.json()["data"]["task_id"]
+
+    inst = VoucherInstance(task_id=task_id, source_file_id="file-1", voucher_no="记-001", review_status="pending")
+    db_session.add(inst)
+    await db_session.flush()
+    line = VoucherLine(task_id=task_id, voucher_instance_id=inst.id, line_no=1, debit_amount=100.0, credit_amount=0.0, review_status="pending")
+    db_session.add(line)
+    await db_session.commit()
+
+    resp = await client.get(f"/api/v1/tasks/{task_id}/vouchers", headers=auth_headers)
+
+    assert resp.status_code == 200
+    data = resp.json()["data"]
+    assert data["total"] == 1
+    assert data["items"][0]["voucher_no"] == "记-001"
+    assert data["items"][0]["lines"][0]["line_no"] == 1
+
+
+@pytest.mark.asyncio
+async def test_list_task_vouchers_empty(client, auth_headers):
+    resp = await client.post(
+        "/api/v1/tasks",
+        json={"project_name": "empty voucher test"},
+        headers=auth_headers,
+    )
+    task_id = resp.json()["data"]["task_id"]
+
+    resp = await client.get(f"/api/v1/tasks/{task_id}/vouchers", headers=auth_headers)
+    assert resp.status_code == 200
+    data = resp.json()["data"]
+    assert data["total"] == 0
+    assert data["items"] == []
