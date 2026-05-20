@@ -91,3 +91,53 @@ async def test_list_task_vouchers_empty(client, auth_headers):
     data = resp.json()["data"]
     assert data["total"] == 0
     assert data["items"] == []
+
+
+@pytest.mark.asyncio
+async def test_create_voucher_from_extraction_payload(db_session):
+    from app.services.voucher import create_voucher_from_extraction, list_task_voucher_instances
+
+    payload = {
+        "voucher_number": "记-002",
+        "date": "2026-05-20",
+        "summary": "报销差旅费",
+        "total_debit": 300.0,
+        "total_credit": 300.0,
+        "currency": "CNY",
+        "entries": [
+            {
+                "line_no": 1,
+                "summary": "差旅费",
+                "account_code": "6602",
+                "account_name": "管理费用",
+                "debit_amount": 300.0,
+                "credit_amount": 0.0,
+                "counterparty": "员工A",
+            },
+            {
+                "line_no": 2,
+                "summary": "银行存款",
+                "account_code": "1002",
+                "account_name": "银行存款",
+                "debit_amount": 0.0,
+                "credit_amount": 300.0,
+            },
+        ],
+    }
+
+    inst = await create_voucher_from_extraction(
+        db_session,
+        task_id="task-1",
+        source_file_id="file-1",
+        extracted=payload,
+        raw_text='{"voucher_number": "记-002"}',
+        model_version="mock",
+        prompt_version="voucher.v1",
+        schema_version="voucher.v1",
+    )
+    await db_session.flush()
+
+    rows = await list_task_voucher_instances(db_session, "task-1")
+    assert inst.voucher_no == "记-002"
+    assert len(rows) == 1
+    assert len(rows[0][1]) == 2

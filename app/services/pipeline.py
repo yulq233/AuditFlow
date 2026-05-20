@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 import logging
+from collections.abc import Awaitable, Callable
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -15,15 +16,19 @@ from app.services import storage as storage_service
 
 logger = logging.getLogger("auditflow.pipeline")
 
+ProgressCallback = Callable[[str, int | None], Awaitable[None]]
+
 
 async def process_attachment(
     db: AsyncSession,
     task_id: str,
     file_model: FileModel,
+    on_progress: ProgressCallback | None = None,
 ) -> list[dict]:
     """
     Full pipeline for a single attachment file:
     classify -> split -> extract -> validate -> evidence.
+    Calls on_progress(step_name, progress_pct) for intermediate status updates.
     Returns list of extraction result summaries.
     """
     # 1. Preprocessing
@@ -34,11 +39,15 @@ async def process_attachment(
     logger.info(f"Preprocessed {file_model.file_name}: {len(page_images)} page(s)")
 
     # 2. Classification
+    if on_progress:
+        await on_progress(f"正在分类: {file_model.file_name}", None)
     classification = await classify_attachment(db, file_model, page_images)
     document_type = classification["document_type"]
     document_shape = classification["document_shape"]
 
     # 3. Split into instances
+    if on_progress:
+        await on_progress(f"正在拆分: {file_model.file_name}", None)
     instances = await split_into_instances(
         db, task_id, file_model, document_shape, page_images,
     )
@@ -50,7 +59,10 @@ async def process_attachment(
 
     # 4-6. Extract + Validate + Evidence for each instance
     results = []
-    for instance in instances:
+    total_instances = len(instances)
+    for idx, instance in enumerate(instances):
+        if on_progress:
+            await on_progress(f"正在提取: {instance.document_type or document_type} ({idx + 1}/{total_instances})", None)
         extraction = await extract_document_instance(
             db, task_id, file_model.id, instance, page_images,
             instance.document_type or document_type,
@@ -83,14 +95,37 @@ async def process_voucher(
     db: AsyncSession,
     task_id: str,
     file_model: FileModel,
+    on_progress: ProgressCallback | None = None,
 ) -> dict | None:
     """
-    Process a voucher file through the same pipeline.
-    Returns first extraction result or None if failed.
+    Process a voucher file through the pipeline and save VoucherInstance/VoucherLine records.
     """
     try:
-        results = await process_attachment(db, task_id, file_model)
-        return results[0] if results else None
+        results = await process_attachment(db, task_id, file_model, on_progress=on_progress)
+        if not results:
+            return None
+
+        from app.services.voucher import create_voucher_from_extraction, get_extraction
+
+        created = []
+        for result in results:
+            extraction = await get_extraction(db, result["extraction_id"])
+            extracted = json.loads(extraction.extracted_json or "{}")
+            inst = await create_voucher_from_extraction(
+                db,
+                task_id=task_id,
+                source_file_id=file_model.id,
+                extracted=extracted,
+                page_start=None,
+                page_end=None,
+                raw_text=extraction.extracted_json,
+                model_version=extraction.model_version,
+                prompt_version=extraction.prompt_version,
+                schema_version=extraction.schema_version,
+            )
+            created.append({"voucher_instance_id": inst.id, "line_count": len(extracted.get("entries") or [])})
+
+        return {"file_id": file_model.id, "voucher_instances": created}
     except Exception as e:
         logger.exception(f"Voucher processing failed: {e}")
         return None
