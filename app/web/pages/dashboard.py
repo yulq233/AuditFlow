@@ -1,17 +1,21 @@
 from __future__ import annotations
 
+import sys
+from pathlib import Path
+
 import httpx
 import streamlit as st
 
-from app.web.app import api_headers, api_url
+WEB_DIR = Path(__file__).resolve().parents[1]
+if str(WEB_DIR) not in sys.path:
+    sys.path.insert(0, str(WEB_DIR))
 
-st.title("任务列表")
+from shared import api_headers, api_url, init_session_state
 
 STATUS_MAP = {
     "created": ("📝", "已创建"),
-    "uploaded": ("📤", "已上传"),
-    "processing": ("⏳", "处理中"),
-    "preprocessing": ("🔄", "预处理中"),
+    "files_uploaded": ("📤", "已上传"),
+    "running": ("⏳", "处理中"),
     "completed": ("✅", "已完成"),
     "needs_review": ("🔍", "待复核"),
     "failed": ("❌", "失败"),
@@ -30,51 +34,55 @@ def _fetch_tasks(page: int, page_size: int):
     return None
 
 
-# --- Controls ---
-col1, col2, col3 = st.columns([2, 1, 1])
-with col1:
-    status_filter = st.multiselect(
-        "状态筛选", list(STATUS_MAP.keys()),
-        format_func=lambda x: STATUS_MAP[x][1],
-        default=["created", "uploaded", "processing", "preprocessing"],
-    )
-with col2:
-    page_size = st.selectbox("每页条数", [10, 20, 50], index=1)
-with col3:
-    st.caption("")
-    if st.button("刷新"):
-        st.rerun()
+def render() -> None:
+    init_session_state()
+    st.title("任务列表")
 
-# --- Data ---
-data = _fetch_tasks(1, page_size) or {}
+    col1, col2, col3 = st.columns([2, 1, 1])
+    with col1:
+        status_filter = st.multiselect(
+            "状态筛选", list(STATUS_MAP.keys()),
+            format_func=lambda x: STATUS_MAP[x][1],
+            default=["created", "files_uploaded", "running", "failed", "cancelled"],
+        )
+    with col2:
+        page_size = st.selectbox("每页条数", [10, 20, 50], index=1)
+    with col3:
+        st.caption("")
+        if st.button("刷新"):
+            st.rerun()
 
-items = data.get("items", [])
-total = data.get("total", 0)
+    data = _fetch_tasks(1, page_size) or {}
 
-# Apply client-side status filter
-if status_filter:
-    items = [t for t in items if t.get("status", "") in status_filter]
+    items = data.get("items", [])
+    total = data.get("total", 0)
 
-st.caption(f"显示 {len(items)} / {total} 个任务")
+    if status_filter:
+        items = [t for t in items if t.get("status", "") in status_filter]
 
-# --- Table ---
-for task in items:
-    task_id = task["id"]
-    status = task.get("status", "created")
-    emoji, label = STATUS_MAP.get(status, ("❓", status))
+    st.caption(f"显示 {len(items)} / {total} 个任务")
 
-    with st.container():
-        cols = st.columns([1, 3, 2, 1, 1])
-        with cols[0]:
-            st.write(f"{emoji} {label}")
-        with cols[1]:
-            st.markdown(f"**{task.get('project_name', '-')}** / {task.get('entity_name', '-')}")
-        with cols[2]:
-            st.caption(f"编号: {task.get('sample_no', '-')} | 期间: {task.get('period', '-')}")
-        with cols[3]:
-            st.caption(task.get("created_at", "")[:16] if task.get("created_at") else "")
-        with cols[4]:
-            if st.button("查看详情", key=f"detail_{task_id}"):
-                st.session_state.selected_task = task_id
-                st.switch_page("pages/detail.py")
-    st.divider()
+    for task in items:
+        task_id = task["id"]
+        status = task.get("status", "created")
+        emoji, label = STATUS_MAP.get(status, ("❓", status))
+
+        with st.container():
+            cols = st.columns([1, 3, 2, 1, 1])
+            with cols[0]:
+                st.write(f"{emoji} {label}")
+            with cols[1]:
+                st.markdown(f"**{task.get('project_name', '-')}** / {task.get('entity_name', '-')}")
+            with cols[2]:
+                st.caption(f"编号: {task.get('sample_no', '-')} | 期间: {task.get('period', '-')}")
+            with cols[3]:
+                st.caption(task.get("created_at", "")[:16] if task.get("created_at") else "")
+            with cols[4]:
+                if st.button("查看详情", key=f"detail_{task_id}"):
+                    st.session_state.selected_task = task_id
+                    st.switch_page("pages/detail.py")
+        st.divider()
+
+
+if __name__ == "__main__":
+    render()
