@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import json
+
 from fastapi import APIRouter, Depends
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -24,14 +26,20 @@ async def list_task_vouchers(task_id: str, db: AsyncSession = Depends(get_db)):
             source_file_id=inst.source_file_id,
             voucher_no=inst.voucher_no,
             voucher_date=inst.voucher_date,
+            accounting_period=inst.accounting_period,
             summary=inst.summary,
             total_debit=inst.total_debit,
             total_credit=inst.total_credit,
             currency=inst.currency,
             page_start=inst.page_start,
             page_end=inst.page_end,
+            region=json.loads(inst.region_json) if inst.region_json else None,
             confidence=inst.confidence,
             review_status=inst.review_status,
+            raw_text=inst.raw_text,
+            model_version=inst.model_version,
+            prompt_version=inst.prompt_version,
+            schema_version=inst.schema_version,
             lines=[
                 VoucherLineResponse(
                     id=line.id,
@@ -43,8 +51,11 @@ async def list_task_vouchers(task_id: str, db: AsyncSession = Depends(get_db)):
                     debit_amount=line.debit_amount,
                     credit_amount=line.credit_amount,
                     counterparty=line.counterparty,
+                    department=line.department,
+                    project=line.project,
                     confidence=line.confidence,
                     review_status=line.review_status,
+                    evidence_refs=json.loads(line.evidence_refs_json) if line.evidence_refs_json else [],
                 )
                 for line in lines
             ],

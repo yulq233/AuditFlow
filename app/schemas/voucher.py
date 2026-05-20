@@ -13,8 +13,11 @@ class VoucherLineResponse(BaseModel):
     debit_amount: float | None
     credit_amount: float | None
     counterparty: str | None
+    department: str | None = None
+    project: str | None = None
     confidence: float | None
     review_status: str
+    evidence_refs: list[dict] = Field(default_factory=list)
 
 
 class VoucherInstanceResponse(BaseModel):
@@ -23,14 +26,20 @@ class VoucherInstanceResponse(BaseModel):
     source_file_id: str
     voucher_no: str | None
     voucher_date: str | None
+    accounting_period: str | None = None
     summary: str | None
     total_debit: float | None
     total_credit: float | None
     currency: str | None
     page_start: int | None
     page_end: int | None
+    region: dict | None = None
     confidence: float | None
     review_status: str
+    raw_text: str | None = None
+    model_version: str | None = None
+    prompt_version: str | None = None
+    schema_version: str | None = None
     lines: list[VoucherLineResponse] = Field(default_factory=list)
 
 

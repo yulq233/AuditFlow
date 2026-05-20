@@ -5,6 +5,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.database import get_db
 from app.schemas.common import ApiResponse
+from app.services.task import get_task
 
 router = APIRouter(tags=["results"])
 
@@ -12,12 +13,11 @@ router = APIRouter(tags=["results"])
 @router.get("/tasks/{task_id}/result")
 async def get_task_result(task_id: str, db: AsyncSession = Depends(get_db)):
     """Get full structured result for a task."""
-    from app.services.task import get_task
     task = await get_task(db, task_id)
     return ApiResponse.ok({
         "task_id": task.id,
         "status": task.status,
-        "message": "Use sub-endpoints for detailed results: /document-instances, /matches, /rule-results, /risk-analysis, /field-evidence",
+        "message": "请使用子端点获取详细结果: /document-instances, /matches, /rule-results, /risk-analysis, /field-evidence",
     })
 
 
@@ -28,6 +28,7 @@ async def get_document_instances(
     document_type: str | None = None,
     db: AsyncSession = Depends(get_db),
 ):
+    await get_task(db, task_id)
     from sqlalchemy import select
     from app.models.document_instance import DocumentInstance
 
@@ -44,6 +45,7 @@ async def get_document_instances(
 
 @router.get("/tasks/{task_id}/matches")
 async def get_matches(task_id: str, db: AsyncSession = Depends(get_db)):
+    await get_task(db, task_id)
     from sqlalchemy import select
     from app.models.match import VoucherDocumentMatch
 
@@ -54,6 +56,7 @@ async def get_matches(task_id: str, db: AsyncSession = Depends(get_db)):
 
 @router.get("/tasks/{task_id}/rule-results")
 async def get_rule_results(task_id: str, db: AsyncSession = Depends(get_db)):
+    await get_task(db, task_id)
     from sqlalchemy import select
     from app.models.analysis import Analysis
     import json
@@ -66,6 +69,7 @@ async def get_rule_results(task_id: str, db: AsyncSession = Depends(get_db)):
 
 @router.get("/tasks/{task_id}/risk-analysis")
 async def get_risk_analysis(task_id: str, db: AsyncSession = Depends(get_db)):
+    await get_task(db, task_id)
     from sqlalchemy import select
     from app.models.analysis import Analysis
     import json
@@ -84,6 +88,7 @@ async def get_field_evidence(
     confidence_lt: float | None = None,
     db: AsyncSession = Depends(get_db),
 ):
+    await get_task(db, task_id)
     from sqlalchemy import select
     from app.models.evidence import FieldEvidence
 

@@ -101,6 +101,14 @@ def _get_latest_run(task_id: str) -> dict | None:
 def _get_stats(task_id: str) -> dict:
     stats: dict = {}
     try:
+        r = httpx.get(api_url(f"/tasks/{task_id}/vouchers"), headers=api_headers(), timeout=10)
+        if r.is_success:
+            items = (r.json().get("data") or {}).get("items") or []
+            stats["voucher_instances"] = len(items)
+            stats["voucher_lines"] = sum(len(item.get("lines") or []) for item in items)
+    except Exception:
+        pass
+    try:
         r = httpx.get(api_url(f"/tasks/{task_id}/document-instances"), headers=api_headers(), timeout=10)
         if r.is_success:
             stats["document_instances"] = len((r.json().get("data") or {}).get("items") or [])
@@ -139,15 +147,15 @@ def _get_stats(task_id: str) -> dict:
 def _get_outputs(task_id: str) -> dict:
     outputs: dict = {}
     try:
-        r = httpx.get(api_url(f"/tasks/{task_id}/workpapers/markdown"), headers=api_headers(), timeout=5)
-        outputs["md_ready"] = r.is_success
+        r = httpx.get(api_url(f"/tasks/{task_id}/workpapers/pdf"), headers=api_headers(), timeout=5)
+        outputs["pdf_ready"] = r.is_success
     except Exception:
-        outputs["md_ready"] = False
+        outputs["pdf_ready"] = False
     try:
-        r = httpx.get(api_url(f"/tasks/{task_id}/workpapers/excel"), headers={"Authorization": api_headers()["Authorization"]}, timeout=5)
-        outputs["excel_ready"] = r.is_success
+        r = httpx.get(api_url(f"/tasks/{task_id}/workpapers/word"), headers={"Authorization": api_headers()["Authorization"]}, timeout=5)
+        outputs["word_ready"] = r.is_success
     except Exception:
-        outputs["excel_ready"] = False
+        outputs["word_ready"] = False
     return outputs
 
 
@@ -194,30 +202,30 @@ def _render_execution_stream(task_id: str) -> None:
         col1, col2, col3 = st.columns(3)
         with col1:
             try:
-                r = httpx.get(api_url(f"/tasks/{task_id}/workpapers/markdown"), headers=api_headers(), timeout=30)
+                r = httpx.get(api_url(f"/tasks/{task_id}/workpapers/pdf"), headers=api_headers(), timeout=30)
                 if r.is_success:
                     st.download_button(
-                        "下载 Markdown 底稿",
-                        data=r.text,
-                        file_name=f"工作底稿_{task_id}.md",
-                        mime="text/markdown",
-                        key=f"exec_dl_md_{task_id}",
+                        "下载 PDF",
+                        data=r.content,
+                        file_name=f"工作底稿_{task_id}.pdf",
+                        mime="application/pdf",
+                        key=f"exec_dl_pdf_{task_id}",
                     )
             except Exception:
-                st.caption("Markdown 底稿暂不可用")
+                st.caption("PDF 底稿暂不可用")
         with col2:
             try:
-                r = httpx.get(api_url(f"/tasks/{task_id}/workpapers/excel"), headers={"Authorization": api_headers()["Authorization"]}, timeout=30)
+                r = httpx.get(api_url(f"/tasks/{task_id}/workpapers/word"), headers={"Authorization": api_headers()["Authorization"]}, timeout=30)
                 if r.is_success:
                     st.download_button(
-                        "下载 Excel 底稿",
+                        "下载 Word",
                         data=r.content,
-                        file_name=f"工作底稿_{task_id}.xlsx",
-                        mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-                        key=f"exec_dl_xlsx_{task_id}",
+                        file_name=f"工作底稿_{task_id}.docx",
+                        mime="application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+                        key=f"exec_dl_docx_{task_id}",
                     )
             except Exception:
-                st.caption("Excel 底稿暂不可用")
+                st.caption("Word 底稿暂不可用")
         with col3:
             if st.button("查看详情", key=f"exec_detail_{task_id}"):
                 st.session_state.selected_task = task_id

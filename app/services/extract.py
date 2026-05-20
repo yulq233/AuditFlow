@@ -14,6 +14,19 @@ from app.models.document_instance import DocumentInstance
 logger = logging.getLogger("auditflow.extract")
 
 
+def _normalize_confidence(confidence: dict) -> dict[str, float]:
+    """Normalize confidence values to floats. AI may return nested dicts like {'score': 0.9}."""
+    result: dict[str, float] = {}
+    for k, v in confidence.items():
+        if isinstance(v, (int, float)):
+            result[k] = float(v)
+        elif isinstance(v, dict):
+            result[k] = float(v.get("score", v.get("confidence", v.get("overall", 0.5))))
+        else:
+            result[k] = 0.5
+    return result
+
+
 async def extract_document_instance(
     db: AsyncSession,
     task_id: str,
@@ -54,6 +67,9 @@ async def extract_document_instance(
         confidence = extracted_data.get("confidence", {})
         evidence_refs = extracted_data.get("evidence_refs", [])
         extracted_data = extracted_data["extracted_data"]
+
+    # Normalize confidence values to floats (AI may return nested dicts)
+    confidence = _normalize_confidence(confidence)
 
     if not confidence and pydantic_model:
         field_names = list(pydantic_model.model_fields.keys())

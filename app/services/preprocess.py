@@ -36,7 +36,7 @@ async def preprocess_file(task_id: str, file_path: str, mime_type: str | None) -
     else:
         if mime_type and mime_type.startswith("image/"):
             return [_preprocess_image(abs_path)]
-        raise ValueError(f"Unsupported file type: {suffix}")
+        raise ValueError(f"不支持的文件类型: {suffix}")
 
 
 def _preprocess_pdf(path: Path) -> list[bytes]:

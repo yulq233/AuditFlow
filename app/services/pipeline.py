@@ -98,30 +98,50 @@ async def process_voucher(
     on_progress: ProgressCallback | None = None,
 ) -> dict | None:
     """
-    Process a voucher file through the pipeline and save VoucherInstance/VoucherLine records.
+    Process a voucher file as accounting voucher input and save VoucherInstance/VoucherLine records.
     """
     try:
-        results = await process_attachment(db, task_id, file_model, on_progress=on_progress)
-        if not results:
-            return None
-
         from app.services.voucher import create_voucher_from_extraction, get_extraction
+        from app.services.preprocess import preprocess_file
+
+        abs_path = storage_service.get_abs_path(file_model.file_path)
+        page_images = await preprocess_file(task_id, str(abs_path), file_model.mime_type)
+        document_shape = "single_document" if len(page_images) <= 1 else "multi_document_same_type"
+
+        if on_progress:
+            await on_progress(f"正在拆分凭证: {file_model.file_name}", None)
+        instances = await split_into_instances(
+            db, task_id, file_model, document_shape, page_images,
+        )
+
+        for instance in instances:
+            instance.document_type = "记账凭证"
 
         created = []
-        for result in results:
-            extraction = await get_extraction(db, result["extraction_id"])
+        total_instances = len(instances)
+        for idx, instance in enumerate(instances):
+            if on_progress:
+                await on_progress(f"正在识别凭证: {file_model.file_name} ({idx + 1}/{total_instances})", None)
+            extraction = await extract_document_instance(
+                db, task_id, file_model.id, instance, page_images, "记账凭证",
+            )
+            await validate_extraction(db, extraction)
             extracted = json.loads(extraction.extracted_json or "{}")
+            evidence_refs = extracted.get("evidence_refs", []) if isinstance(extracted, dict) else []
+            await save_field_evidence(db, task_id, extraction, evidence_refs)
+
+            fresh_extraction = await get_extraction(db, extraction.id)
             inst = await create_voucher_from_extraction(
                 db,
                 task_id=task_id,
                 source_file_id=file_model.id,
                 extracted=extracted,
-                page_start=None,
-                page_end=None,
-                raw_text=extraction.extracted_json,
-                model_version=extraction.model_version,
-                prompt_version=extraction.prompt_version,
-                schema_version=extraction.schema_version,
+                page_start=instance.page_start,
+                page_end=instance.page_end,
+                raw_text=fresh_extraction.extracted_json,
+                model_version=fresh_extraction.model_version,
+                prompt_version=fresh_extraction.prompt_version,
+                schema_version=fresh_extraction.schema_version,
             )
             created.append({"voucher_instance_id": inst.id, "line_count": len(extracted.get("entries") or [])})
 

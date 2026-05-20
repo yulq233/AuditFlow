@@ -10,6 +10,58 @@ from app.models.analysis import Analysis
 
 logger = logging.getLogger("auditflow.risk")
 
+
+def _normalize_risk_response(raw: dict) -> dict:
+    """Normalize AI risk response to the expected format, handling various model output patterns."""
+    if "overall_risk_level" in raw and "risk_findings" in raw:
+        return raw
+
+    for wrapper_key in ("audit_risk_report", "risk_report", "risk_analysis"):
+        if wrapper_key in raw and isinstance(raw[wrapper_key], dict):
+            inner = raw[wrapper_key]
+            risk_level = "中"
+            for key in ("overall_risk_level", "overall_risk", "risk_level"):
+                if key in inner:
+                    level_val = str(inner[key])
+                    if "高" in level_val or "high" in level_val.lower():
+                        risk_level = "高"
+                    elif "低" in level_val or "low" in level_val.lower():
+                        risk_level = "低"
+                    else:
+                        risk_level = "中"
+                    break
+
+            findings = []
+            for findings_key in ("identified_risks", "risk_findings", "findings", "risks"):
+                if findings_key in inner and isinstance(inner[findings_key], list):
+                    for item in inner[findings_key]:
+                        if isinstance(item, dict):
+                            finding = {
+                                "risk_type": item.get("focus_area") or item.get("risk_type", ""),
+                                "risk_level": item.get("risk_level", "中"),
+                                "description": item.get("description", ""),
+                                "evidence": item.get("evidence", []),
+                                "suggested_audit_procedure": item.get("recommendation") or item.get("suggested_audit_procedure", ""),
+                            }
+                            if finding["description"]:
+                                findings.append(finding)
+                    break
+
+            conclusion = ""
+            for conc_key in ("overall_conclusion", "conclusion", "summary"):
+                if conc_key in inner and inner[conc_key]:
+                    conclusion = str(inner[conc_key])
+                    break
+
+            return {"overall_risk_level": risk_level, "risk_findings": findings, "conclusion": conclusion}
+
+    return {
+        "overall_risk_level": str(raw.get("overall_risk_level", "中")),
+        "risk_findings": raw.get("risk_findings", []),
+        "conclusion": str(raw.get("conclusion", "")),
+    }
+
+
 RISK_SYSTEM = """你是审计抽凭助手。请基于记账凭证JSON、附件结构化JSON和规则校验结果，识别审计风险。
 
 重点关注：
@@ -70,7 +122,7 @@ async def analyze_risk(
         json_schema=RISK_SCHEMA,
     )
 
-    risk_data = response.structured_output or {
+    risk_data = _normalize_risk_response(response.structured_output) if response.structured_output else {
         "overall_risk_level": "中",
         "risk_findings": [],
         "conclusion": "AI分析未返回有效结果",

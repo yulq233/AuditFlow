@@ -14,6 +14,11 @@ class Settings(BaseSettings):
     storage_root: str = "storage"
     max_attachment_size_mb: int = 10
 
+    # AI
+    ai_api_key: str | None = None
+    ai_base_url: str | None = None
+    ai_model: str = "qwen3.6-plus-2026-04-02"
+
     # Server
     host: str = "0.0.0.0"
     port: int = 8000

@@ -30,9 +30,10 @@ def test_build_messages_completed_task_with_download():
         files={"voucher_count": 1, "attachment_count": 1},
         latest_run={"run_id": "r1", "status": "completed", "current_step": "完成", "progress": 100},
         stats={"risk_level": "中"},
-        outputs={"excel_ready": True, "md_ready": True},
+        outputs={"pdf_ready": True, "word_ready": True},
     )
     assert any(m["type"] == "download_ready" for m in messages)
+    assert any("PDF、Word" in m["content"] for m in messages)
 
 
 def test_build_messages_failed_task_shows_error():

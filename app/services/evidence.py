@@ -11,6 +11,17 @@ from app.models.extraction import Extraction
 logger = logging.getLogger("auditflow.evidence")
 
 
+def _to_float_confidence(value) -> float | None:
+    """Normalize a confidence value to float. AI may return nested dicts."""
+    if value is None:
+        return None
+    if isinstance(value, (int, float)):
+        return float(value)
+    if isinstance(value, dict):
+        return float(value.get("score", value.get("confidence", value.get("overall", 0.5))))
+    return None
+
+
 async def save_field_evidence(
     db: AsyncSession,
     task_id: str,
@@ -37,7 +48,7 @@ async def save_field_evidence(
             instance_id=extraction.instance_id,
             field_path=field_name,
             field_value=json.dumps(field_val, ensure_ascii=False) if not isinstance(field_val, str) else field_val,
-            confidence=confidence.get(field_name),
+            confidence=_to_float_confidence(confidence.get(field_name)),
             page_no=ref.get("page"),
             region_json=json.dumps(ref.get("region")) if ref.get("region") else None,
             source_text=ref.get("source_text"),
@@ -59,7 +70,7 @@ async def save_field_evidence(
                 instance_id=extraction.instance_id,
                 field_path=field_name,
                 field_value=json.dumps(value, ensure_ascii=False) if not isinstance(value, str) else value,
-                confidence=confidence.get(field_name),
+                confidence=_to_float_confidence(confidence.get(field_name)),
                 page_no=None,
                 source_text=None,
                 model_version=extraction.model_version,

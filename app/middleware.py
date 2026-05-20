@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import uuid
 import logging
+from datetime import datetime, timezone
 
 from starlette.middleware.base import BaseHTTPMiddleware, RequestResponseEndpoint
 from starlette.requests import Request
@@ -11,6 +12,19 @@ from app.config import settings
 from app.errors import AppError
 
 logger = logging.getLogger("auditflow")
+
+
+def _error_response(request: Request, status_code: int, code: str, message: str, details=None) -> JSONResponse:
+    return JSONResponse(
+        status_code=status_code,
+        content={
+            "success": False,
+            "data": None,
+            "error": {"code": code, "message": message, "details": details},
+            "request_id": getattr(request.state, "request_id", ""),
+            "timestamp": datetime.now(timezone.utc).isoformat(),
+        },
+    )
 
 
 class RequestIdMiddleware(BaseHTTPMiddleware):
@@ -29,60 +43,22 @@ class AuthMiddleware(BaseHTTPMiddleware):
 
         auth_header = request.headers.get("Authorization", "")
         if not auth_header.startswith("Bearer "):
-            return JSONResponse(
-                status_code=401,
-                content={
-                    "success": False,
-                    "data": None,
-                    "error": {"code": "UNAUTHORIZED", "message": "缺少认证令牌", "details": None},
-                    "request_id": getattr(request.state, "request_id", ""),
-                    "timestamp": "",
-                },
-            )
+            return _error_response(request, 401, "UNAUTHORIZED", "缺少认证令牌")
 
         token = auth_header[7:]
         if token != settings.api_key:
-            return JSONResponse(
-                status_code=401,
-                content={
-                    "success": False,
-                    "data": None,
-                    "error": {"code": "UNAUTHORIZED", "message": "无效的 API Key", "details": None},
-                    "request_id": getattr(request.state, "request_id", ""),
-                    "timestamp": "",
-                },
-            )
+            return _error_response(request, 401, "UNAUTHORIZED", "无效的 API Key")
 
         return await call_next(request)
 
 
 class ErrorHandlerMiddleware(BaseHTTPMiddleware):
     async def dispatch(self, request: Request, call_next: RequestResponseEndpoint) -> Response:
-        from datetime import datetime, timezone
-
         try:
             response = await call_next(request)
             return response
         except AppError as e:
-            return JSONResponse(
-                status_code=e.status_code,
-                content={
-                    "success": False,
-                    "data": None,
-                    "error": {"code": e.code, "message": e.message, "details": e.details},
-                    "request_id": getattr(request.state, "request_id", ""),
-                    "timestamp": datetime.now(timezone.utc).isoformat(),
-                },
-            )
+            return _error_response(request, e.status_code, e.code, e.message, e.details)
         except Exception:
             logger.exception("Unhandled exception")
-            return JSONResponse(
-                status_code=500,
-                content={
-                    "success": False,
-                    "data": None,
-                    "error": {"code": "INTERNAL_ERROR", "message": "服务内部错误", "details": None},
-                    "request_id": getattr(request.state, "request_id", ""),
-                    "timestamp": datetime.now(timezone.utc).isoformat(),
-                },
-            )
+            return _error_response(request, 500, "INTERNAL_ERROR", "服务内部错误")

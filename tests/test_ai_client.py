@@ -1,9 +1,9 @@
 import pytest
 
-from app.ai.client import AnthropicClient, AIResponse
+from app.ai.client import OpenAIClient, AIResponse
 
 
-class MockAnthropicClient(AnthropicClient):
+class MockOpenAIClient(OpenAIClient):
     """Mock client that returns canned responses without API calls."""
     def __init__(self):
         self._model = "mock-model"
@@ -25,7 +25,7 @@ class MockAnthropicClient(AnthropicClient):
 
 @pytest.mark.asyncio
 async def test_mock_client_returns_structured():
-    client = MockAnthropicClient()
+    client = MockOpenAIClient()
     resp = await client.generate(
         system_prompt="test",
         user_message="test",
@@ -36,7 +36,12 @@ async def test_mock_client_returns_structured():
 
 @pytest.mark.asyncio
 async def test_client_singleton():
-    from app.ai.client import get_client
+    from app.ai.client import get_client, _client
+    import app.ai.client as client_module
+    # Reset singleton for test
+    client_module._client = None
     c1 = get_client()
     c2 = get_client()
     assert c1 is c2
+    # Clean up
+    client_module._client = None

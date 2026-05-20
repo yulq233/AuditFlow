@@ -37,7 +37,7 @@ async def create_run(
     if active.scalar_one_or_none() is not None:
         raise AppError(
             ErrorCode.RUN_ALREADY_STARTED,
-            "任务已有运行中的 run",
+            "任务已有运行中的执行",
             409,
             {"task_id": task_id},
         )
@@ -149,20 +149,24 @@ async def run_worker() -> None:
                 await db.execute(update(Task).where(Task.id == run.task_id).values(status="running"))
                 await db.commit()
 
-                voucher_ext: Extraction | None = None
                 doc_exts: list[Extraction] = []
                 rule_results = []
+                voucher_data: dict = {}
 
                 files = await get_task_files(db, run.task_id)
                 vouchers = [f for f in files if f.role == "voucher"]
                 attachments = [f for f in files if f.role == "attachment"]
+
+                async def _update_step(step: str, progress_pct: int | None = None):
+                    await _set_run_status(db, run, "running", current_step=step, progress=progress_pct)
+                    await db.commit()
 
                 await _set_run_status(db, run, "running", progress=10, current_step="凭证识别")
                 await db.commit()
                 for v in vouchers:
                     if await _is_cancelled(db, run):
                         break
-                    await process_voucher(db, run.task_id, v)
+                    await process_voucher(db, run.task_id, v, on_progress=_update_step)
 
                 await _set_run_status(db, run, "running", progress=30, current_step="附件识别")
                 await db.commit()
@@ -177,20 +181,12 @@ async def run_worker() -> None:
                         progress=30 + int(60 * i / max(total, 1)),
                         current_step=f"附件分类和识别 ({i + 1}/{total})",
                     )
-                    await process_attachment(db, run.task_id, att)
+                    await db.commit()
+                    await process_attachment(db, run.task_id, att, on_progress=_update_step)
 
                 if not await _is_cancelled(db, run):
                     await _set_run_status(db, run, "running", progress=70, current_step="凭证与单据匹配")
-                    from app.services.match import match_voucher_to_documents
-
-                    voucher_ext = (
-                        await db.execute(
-                            select(Extraction).where(
-                                Extraction.task_id == run.task_id,
-                                Extraction.document_type == "记账凭证",
-                            )
-                        )
-                    ).scalar_one_or_none()
+                    from app.services.match import match_voucher_lines_to_documents
 
                     doc_exts = list(
                         (
@@ -202,27 +198,40 @@ async def run_worker() -> None:
                             )
                         ).scalars().all()
                     )
-                    if voucher_ext:
-                        doc_insts = {
-                            inst.id: inst
-                            for inst in (
-                                await db.execute(
-                                    select(DocumentInstance).where(DocumentInstance.task_id == run.task_id)
-                                )
-                            ).scalars().all()
-                        }
-                        pairs = [
-                            (doc_insts[e.instance_id], e)
-                            for e in doc_exts
-                            if e.instance_id in doc_insts
-                        ]
-                        await match_voucher_to_documents(db, run.task_id, voucher_ext, pairs)
+                    doc_insts = {
+                        inst.id: inst
+                        for inst in (
+                            await db.execute(
+                                select(DocumentInstance).where(DocumentInstance.task_id == run.task_id)
+                            )
+                        ).scalars().all()
+                    }
+                    pairs = [
+                        (doc_insts[e.instance_id], e)
+                        for e in doc_exts
+                        if e.instance_id in doc_insts
+                    ]
+                    await match_voucher_lines_to_documents(db, run.task_id, pairs)
 
                 if not await _is_cancelled(db, run):
                     await _set_run_status(db, run, "running", progress=80, current_step="规则校验")
                     from app.services.rules import run_all_rules
+                    from app.services.rules import run_voucher_instance_rules
+                    from app.models.voucher import VoucherInstance
 
-                    voucher_data = json.loads(voucher_ext.extracted_json or "{}") if voucher_ext else {}
+                    voucher_instances = list(
+                        (
+                            await db.execute(
+                                select(VoucherInstance).where(VoucherInstance.task_id == run.task_id)
+                            )
+                        ).scalars().all()
+                    )
+                    voucher_data = {
+                        "total_debit": sum((v.total_debit or 0) for v in voucher_instances),
+                        "total_credit": sum((v.total_credit or 0) for v in voucher_instances),
+                        "date": voucher_instances[0].voucher_date if voucher_instances else None,
+                        "voucher_instance_count": len(voucher_instances),
+                    }
                     doc_ext_data = []
                     for e in doc_exts:
                         data = json.loads(e.extracted_json or "{}")
@@ -244,6 +253,7 @@ async def run_worker() -> None:
                         ).scalars().all()
                     ]
                     rule_results = await run_all_rules(db, run.task_id, voucher_data, doc_ext_data, match_data)
+                    rule_results.extend(await run_voucher_instance_rules(db, run.task_id))
 
                 if not await _is_cancelled(db, run):
                     await _set_run_status(db, run, "running", progress=90, current_step="AI风险分析")
@@ -272,10 +282,14 @@ async def run_worker() -> None:
                     await _set_run_status(db, run, "running", progress=95, current_step="底稿生成")
                     from app.services.output_md import generate_markdown_workpaper
                     from app.services.output_xlsx import generate_excel_workpaper
+                    from app.services.output_docx import generate_word_workpaper
+                    from app.services.output_pdf import generate_pdf_workpaper
                     from app.services.webhook import send_webhook
 
                     await generate_markdown_workpaper(db, run.task_id)
                     await generate_excel_workpaper(db, run.task_id)
+                    await generate_word_workpaper(db, run.task_id)
+                    await generate_pdf_workpaper(db, run.task_id)
                     if run.cancel_requested != 1:
                         final_status = "needs_review" if review_items else "completed"
                         await send_webhook(db, run.task_id, "analysis_completed", final_status, run.id)

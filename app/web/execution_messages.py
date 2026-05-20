@@ -160,10 +160,10 @@ def build_execution_messages(
         })
 
     # 12. download_ready
-    if outputs.get("md_ready") or outputs.get("excel_ready"):
+    if outputs.get("pdf_ready") or outputs.get("word_ready"):
         messages.append({
             "type": "download_ready",
-            "content": "底稿已生成。可下载：Markdown、Excel",
+            "content": "底稿已生成。可下载：PDF、Word",
             "stage": "底稿生成",
         })
 

@@ -74,7 +74,9 @@ async def test_list_task_vouchers_api(client, auth_headers, db_session):
     data = resp.json()["data"]
     assert data["total"] == 1
     assert data["items"][0]["voucher_no"] == "记-001"
+    assert "raw_text" in data["items"][0]
     assert data["items"][0]["lines"][0]["line_no"] == 1
+    assert "evidence_refs" in data["items"][0]["lines"][0]
 
 
 @pytest.mark.asyncio

@@ -94,6 +94,11 @@ async def generate_markdown_workpaper(
         for vi in vi_list:
             voucher_text += f"### 凭证实例 {vi.voucher_no or vi.id}\n"
             voucher_text += f"- 来源文件 ID: {vi.source_file_id}\n"
+            voucher_text += f"- 凭证实例 ID: {vi.id}\n"
+            voucher_text += f"- 页码范围: {vi.page_start or '无'} - {vi.page_end or '无'}\n"
+            voucher_text += f"- 模型版本: {vi.model_version or '无'}\n"
+            voucher_text += f"- 提示词版本: {vi.prompt_version or '无'}\n"
+            voucher_text += f"- Schema 版本: {vi.schema_version or '无'}\n"
             voucher_text += f"- 凭证日期: {vi.voucher_date or '无'}\n"
             voucher_text += f"- 借方合计: {vi.total_debit or 0}\n"
             voucher_text += f"- 贷方合计: {vi.total_credit or 0}\n"

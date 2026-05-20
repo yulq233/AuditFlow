@@ -47,5 +47,5 @@ async def test_preprocess_unsupported(tmp_path):
     txt_path = tmp_path / "test.txt"
     txt_path.write_text("hello")
 
-    with pytest.raises(ValueError, match="Unsupported"):
+    with pytest.raises(ValueError, match="不支持的文件类型"):
         await preprocess_file("task_x", str(txt_path), "text/plain")

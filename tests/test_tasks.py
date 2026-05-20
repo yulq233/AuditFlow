@@ -55,3 +55,5 @@ async def test_unauthorized(client):
     resp = await client.post("/api/v1/tasks", json={"project_name": "test"})
     assert resp.status_code == 401
     assert resp.json()["error"]["code"] == "UNAUTHORIZED"
+    assert resp.json()["request_id"]
+    assert resp.json()["timestamp"]
