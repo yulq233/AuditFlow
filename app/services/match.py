@@ -41,6 +41,7 @@ async def match_voucher_lines_to_documents(
         best_match = None
         best_score = 0.0
         match_basis: list[str] = []
+        best_unmatched_reasons: list[str] = []
 
         for doc_inst, doc_ext in document_instances:
             doc_data = json.loads(doc_ext.extracted_json or "{}")
@@ -49,6 +50,7 @@ async def match_voucher_lines_to_documents(
 
             score = 0.0
             basis: list[str] = []
+            reasons: list[str] = []
 
             if entry_amount > 0 and doc_amount > 0:
                 diff = abs(entry_amount - doc_amount)
@@ -58,20 +60,37 @@ async def match_voucher_lines_to_documents(
                 elif diff / entry_amount < 0.05:
                     score += 0.3
                     basis.append(f"金额接近(差异{diff:.2f})")
+                else:
+                    reasons.append(f"金额不匹配(凭证:{entry_amount}, 单据:{doc_amount})")
+            elif entry_amount > 0 and doc_amount == 0:
+                reasons.append("单据金额为0")
+            elif entry_amount == 0:
+                reasons.append("凭证金额为0")
 
             voucher_date = voucher_instance.voucher_date if voucher_instance else None
             if voucher_date and doc_date:
                 score += 0.2
                 basis.append(f"日期可比较(凭证:{voucher_date}, 单据:{doc_date})")
+            elif voucher_date and not doc_date:
+                reasons.append("单据缺少日期信息")
 
             if _text_overlap(line.summary or "", doc_ext.document_type):
                 score += 0.15
                 basis.append(f"摘要与单据类型匹配({doc_ext.document_type})")
+            else:
+                counterparty_match = _text_overlap(
+                    (line.counterparty or "") + (line.account_name or ""),
+                    doc_ext.document_type,
+                )
+                if counterparty_match:
+                    score += 0.1
+                    basis.append("交易对方或科目匹配")
 
             if score > best_score:
                 best_score = score
                 best_match = (doc_inst, doc_ext)
                 match_basis = basis
+                best_unmatched_reasons = reasons
 
         if best_match and best_score >= 0.3:
             doc_inst, _ = best_match
@@ -88,6 +107,14 @@ async def match_voucher_lines_to_documents(
                 status="auto",
             )
         else:
+            # Build specific unmatched reasons
+            reasons_parts: list[str] = []
+            if best_unmatched_reasons:
+                reasons_parts.extend(best_unmatched_reasons)
+            if entry_amount > 0 and not document_instances:
+                reasons_parts.append("无可用单据实例")
+            if not reasons_parts:
+                reasons_parts.append(f"无匹配项(最高得分{best_score:.2f}低于阈值0.3)")
             match = VoucherDocumentMatch(
                 task_id=task_id,
                 voucher_instance_id=line.voucher_instance_id,
@@ -96,8 +123,8 @@ async def match_voucher_lines_to_documents(
                 document_instance_id=None,
                 match_type="unmatched",
                 allocation_amount=entry_amount,
-                match_score=0.0,
-                match_basis_json=json.dumps(["未找到匹配单据实例"], ensure_ascii=False),
+                match_score=round(best_score, 4),
+                match_basis_json=json.dumps(reasons_parts, ensure_ascii=False),
                 status="auto",
             )
         db.add(match)
@@ -188,7 +215,7 @@ async def match_voucher_to_documents(
                 task_id=task_id,
                 voucher_extraction_id=voucher_extraction.id,
                 voucher_entry_index=entry_idx,
-                document_instance_id="",
+                document_instance_id=None,
                 match_type="unmatched",
                 allocation_amount=entry_amount,
                 match_score=0.0,

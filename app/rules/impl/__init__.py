@@ -264,19 +264,24 @@ class FieldCompleteness(Rule):
         document_extractions: list[dict],
         matches: list[dict],
     ) -> RuleResult | None:
+        all_findings: list[str] = []
+        all_evidence: list[str] = []
         for d in document_extractions:
             doc_type = d.get("document_type", "")
             key_fields = _KEY_FIELDS_BY_TYPE.get(doc_type, [])
             missing = [f for f in key_fields if not d.get(f)]
             if missing:
-                return RuleResult(
-                    rule_id=self.rule_id,
-                    rule_name=f"{self.display_name}({doc_type})",
-                    status="warn",
-                    severity=self.severity,
-                    finding=f"附件类型「{doc_type}」缺少关键字段: {', '.join(missing)}",
-                    evidence=[f"document.{f}" for f in missing],
-                )
+                all_findings.append(f"「{doc_type}」缺少: {', '.join(missing)}")
+                all_evidence.extend(f"document.{f}" for f in missing)
+        if all_findings:
+            return RuleResult(
+                rule_id=self.rule_id,
+                rule_name=self.display_name,
+                status="warn",
+                severity=self.severity,
+                finding="; ".join(all_findings),
+                evidence=all_evidence,
+            )
         return None
 
 
@@ -297,32 +302,29 @@ class AmountReasonableness(Rule):
     ) -> RuleResult | None:
         limit = self.params.get("single_invoice_limit", 1_000_000)
         invoice_types = ("增值税发票", "增值税专用发票", "增值税普通发票")
+        all_findings: list[str] = []
+        all_evidence: list[str] = []
 
         for d in document_extractions:
             amount = _extract_amount(d, d.get("document_type", ""))
-            if amount == 0:
-                return RuleResult(
-                    rule_id=self.rule_id,
-                    rule_name=self.display_name,
-                    status="warn",
-                    severity=self.severity,
-                    finding=(
-                        f"附件类型「{d.get('document_type', '')}」金额为0，"
-                        "可能为未识别或空票据"
-                    ),
-                    evidence=[f"document.{d.get('document_type', '')}.amount"],
-                )
-
             doc_type = d.get("document_type", "")
-            if doc_type in invoice_types and amount > limit:
-                return RuleResult(
-                    rule_id=self.rule_id,
-                    rule_name=f"{self.display_name}",
-                    status="warn",
-                    severity=self.severity,
-                    finding=f"发票金额({amount:.2f})超过{limit / 10000:.0f}万元，建议关注",
-                    evidence=[f"document.{doc_type}.amount"],
-                )
+
+            if amount == 0:
+                all_findings.append(f"「{doc_type}」金额为0，可能为未识别或空票据")
+                all_evidence.append(f"document.{doc_type}.amount")
+            elif doc_type in invoice_types and amount > limit:
+                all_findings.append(f"「{doc_type}」金额({amount:.2f})超过{limit / 10000:.0f}万元")
+                all_evidence.append(f"document.{doc_type}.amount")
+
+        if all_findings:
+            return RuleResult(
+                rule_id=self.rule_id,
+                rule_name=self.display_name,
+                status="warn",
+                severity=self.severity,
+                finding="; ".join(all_findings),
+                evidence=all_evidence,
+            )
         return None
 
 
@@ -346,6 +348,8 @@ class CounterpartyConsistency(Rule):
         if not voucher_counterparty:
             return None
 
+        all_findings: list[str] = []
+        all_evidence: list[str] = []
         for d in document_extractions:
             seller = d.get("seller")
             doc_counterparty = (
@@ -358,20 +362,22 @@ class CounterpartyConsistency(Rule):
                 and voucher_counterparty not in doc_counterparty
                 and doc_counterparty not in voucher_counterparty
             ):
-                return RuleResult(
-                    rule_id=self.rule_id,
-                    rule_name=self.display_name,
-                    status="warn",
-                    severity=self.severity,
-                    finding=(
-                        f"凭证对方单位({voucher_counterparty})与附件对方"
-                        f"({doc_counterparty})不一致"
-                    ),
-                    evidence=[
-                        "voucher.counterparty",
-                        f"document.{d.get('document_type', '')}.counterparty",
-                    ],
+                all_findings.append(
+                    f"凭证对方({voucher_counterparty})≠附件对方({doc_counterparty})"
                 )
+                all_evidence.append(
+                    f"document.{d.get('document_type', '')}.counterparty"
+                )
+
+        if all_findings:
+            return RuleResult(
+                rule_id=self.rule_id,
+                rule_name=self.display_name,
+                status="warn",
+                severity=self.severity,
+                finding="; ".join(all_findings),
+                evidence=["voucher.counterparty"] + all_evidence,
+            )
         return None
 
 

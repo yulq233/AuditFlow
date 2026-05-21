@@ -4,6 +4,7 @@ import asyncio
 from contextlib import asynccontextmanager
 
 from fastapi import FastAPI
+from fastapi.middleware.cors import CORSMiddleware
 
 from app.database import init_db
 from app.middleware import AuthMiddleware, ErrorHandlerMiddleware, RequestIdMiddleware
@@ -43,9 +44,19 @@ app = FastAPI(
 )
 
 # Middleware execution is last-added first.
+# Auth and utility middleware added first (executed later)
 app.add_middleware(AuthMiddleware)
 app.add_middleware(RequestIdMiddleware)
 app.add_middleware(ErrorHandlerMiddleware)
+
+# CORS added last so it executes first — handles OPTIONS preflight before auth
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=["http://localhost:8501", "http://127.0.0.1:8501"],
+    allow_credentials=True,
+    allow_methods=["*"],
+    allow_headers=["*"],
+)
 
 # Routers
 app.include_router(task_router, prefix="/api/v1")

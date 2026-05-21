@@ -32,23 +32,35 @@ WORKPAPER_TEMPLATE = """# 抽凭工作底稿
 
 {attachments_section}
 
-## 四、凭证与单据匹配关系
+## 四、凭证与单据匹配结果
 
-{match_section}
+### 4.1 未匹配凭证行
 
-## 五、自动核对结果
+{unmatched_vouchers_section}
+
+### 4.2 未匹配附件
+
+{unmatched_attachments_section}
+
+### 4.3 成功匹配明细
+
+{matched_section}
+
+## 五、规则校验与风险分析
+
+### 5.1 自动核对结果
 
 {rules_section}
 
-## 六、AI风险分析
+### 5.2 AI风险分析
 
 {risk_section}
 
-## 七、人工复核记录
+## 六、人工复核记录
 
 {review_section}
 
-## 八、未解决事项
+## 七、未解决事项
 
 {unresolved_section}
 """
@@ -132,18 +144,85 @@ async def generate_markdown_workpaper(
         att_lines.append(f"  - 置信度: {json.dumps(conf, ensure_ascii=False)}")
         att_lines.append("")
 
-    # Matches
+    # Matches — split into unmatched vouchers, unmatched attachments, and matched
     matches = (await db.execute(
         select(VoucherDocumentMatch).where(VoucherDocumentMatch.task_id == task_id)
     )).scalars().all()
 
-    match_lines = []
+    unmatched_vouchers_lines: list[str] = []
+    unmatched_attachment_ids: set[str] = set()
+    matched_lines: list[str] = []
+
+    from app.models.voucher import VoucherInstance, VoucherLine
+
+    vl_map: dict[str, VoucherLine] = {}
+    vi_map: dict[str, VoucherInstance] = {}
+    if vl_list:
+        vl_map = {vl.id: vl for vl in vl_list}
+        vi_map = {vi.id: vi for vi in vi_list}
+
     for m in matches:
-        match_lines.append(
-            f"| {m.voucher_entry_index} | {m.document_instance_id} | {m.match_type} | "
-            f"{m.allocation_amount} | {m.match_score} | {m.status} |"
-        )
-    match_table = "| 凭证行 | 单据实例 | 匹配类型 | 金额 | 匹配分 | 状态 |\n|---|---|---|---|---|---|\n" + "\n".join(match_lines)
+        if m.match_type == "unmatched":
+            line_info = vl_map.get(m.voucher_line_id) if m.voucher_line_id else None
+            inst_info = vi_map.get(m.voucher_instance_id) if m.voucher_instance_id else None
+            reasons = _loads_json(m.match_basis_json, [])
+            reason_str = "; ".join(reasons) if reasons else "未知"
+
+            voucher_label = ""
+            if inst_info:
+                voucher_label = f"凭证 {inst_info.voucher_no or inst_info.id}"
+            elif line_info:
+                voucher_label = f"凭证行 {line_info.line_no}"
+
+            line_desc = ""
+            if line_info:
+                line_desc = f"摘要: {line_info.summary or '无'}, 借方: {line_info.debit_amount or 0}, 贷方: {line_info.credit_amount or 0}"
+
+            unmatched_vouchers_lines.append(
+                f"| {voucher_label} | {m.voucher_entry_index} | "
+                f"{line_desc} | "
+                f"金额: {m.allocation_amount} | {reason_str} |"
+            )
+
+            if m.document_instance_id and m.document_instance_id != "":
+                unmatched_attachment_ids.add(m.document_instance_id)
+        else:
+            line_info = vl_map.get(m.voucher_line_id) if m.voucher_line_id else None
+            inst_info = vi_map.get(m.voucher_instance_id) if m.voucher_instance_id else None
+            voucher_label = f"凭证 {inst_info.voucher_no or inst_info.id}" if inst_info else f"行 {m.voucher_entry_index}"
+            matched_lines.append(
+                f"| {voucher_label} | 行 {m.voucher_entry_index} | "
+                f"{m.document_instance_id} | {m.match_type} | "
+                f"{m.allocation_amount} | {m.match_score} | {m.status} |"
+            )
+
+    if unmatched_vouchers_lines:
+        uv_header = "| 凭证 | 分录序号 | 分录明细 | 金额 | 未匹配原因 |\n| --- | --- | --- | --- | --- |"
+        unmatched_vouchers_text = uv_header + "\n" + "\n".join(unmatched_vouchers_lines)
+    else:
+        unmatched_vouchers_text = "无未匹配凭证行"
+
+    # Unmatched attachments — find document instances that no match references
+    all_matched_doc_ids = {
+        m.document_instance_id
+        for m in matches
+        if m.match_type != "unmatched" and m.document_instance_id
+    }
+    unattached_docs = []
+    for ext in att_exts:
+        if ext.instance_id and ext.instance_id not in all_matched_doc_ids:
+            unattached_docs.append(f"- **{ext.document_type}** (ID: {ext.instance_id})")
+
+    if unattached_docs:
+        unmatched_attachments_text = "\n".join(unattached_docs)
+    else:
+        unmatched_attachments_text = "无未匹配附件"
+
+    if matched_lines:
+        m_header = "| 凭证 | 分录序号 | 单据实例 | 匹配类型 | 金额 | 匹配分 | 状态 |\n| --- | --- | --- | --- | --- | --- | --- |"
+        matched_text = m_header + "\n" + "\n".join(matched_lines)
+    else:
+        matched_text = "无成功匹配记录"
 
     # Rules + Risk
     analysis = (await db.execute(
@@ -182,7 +261,9 @@ async def generate_markdown_workpaper(
         generated_at=datetime.now(timezone.utc).isoformat(),
         voucher_section=voucher_text or "无",
         attachments_section="\n".join(att_lines) or "无",
-        match_section=match_table or "无",
+        unmatched_vouchers_section=unmatched_vouchers_text,
+        unmatched_attachments_section=unmatched_attachments_text,
+        matched_section=matched_text,
         rules_section=rules_text or "无",
         risk_section=risk_text or "无",
         review_section=review_text or "无",

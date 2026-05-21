@@ -23,7 +23,7 @@ class Rule(ABC):
     description: str
     severity: str
     default_enabled: bool = True
-    params: dict = {}
+    params: dict = {}  # noqa: RUF012 — overwritten per-instance by RuleRegistry
 
     @abstractmethod
     async def evaluate(
@@ -45,7 +45,7 @@ class VoucherInstanceRule(ABC):
     description: str
     severity: str
     default_enabled: bool = True
-    params: dict = {}
+    params: dict = {}  # noqa: RUF012 — overwritten per-instance by RuleRegistry
 
     @abstractmethod
     async def evaluate(

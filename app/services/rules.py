@@ -1,11 +1,13 @@
 from __future__ import annotations
 
+from sqlalchemy.ext.asyncio import AsyncSession
+
 from app.rules.base import RuleResult  # Re-export for backward compat
 from app.rules.registry import get_registry
 
 
 async def run_all_rules(
-    db,
+    db: AsyncSession | None,
     task_id: str,
     voucher_data: dict,
     document_extractions: list[dict],
@@ -33,7 +35,7 @@ async def run_all_rules(
 
 
 async def run_voucher_instance_rules(
-    db,
+    db: AsyncSession,
     task_id: str,
     *,
     selected_rules: list[str] | None = None,
